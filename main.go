@@ -51,24 +51,77 @@ func render(w http.ResponseWriter, name string, data any) {
 }
 
 func main() {
-	socket := flag.String("socket", defaultSocket(), "Tau coordinator Unix socket")
-	listen := flag.String("listen", "127.0.0.1:8787", "address to listen on; use :8787 to accept connections from other hosts")
-	tlsCert := flag.String("tls-cert", "", "TLS certificate file; serves HTTPS together with -tls-key")
-	tlsKey := flag.String("tls-key", "", "TLS private key file")
-	tlsCA := flag.String("tls-ca", "", "public PEM CA certificate to offer without sign-in at /ca.crt")
+	// The config file fills the gaps the environment and the flags leave.
+	if err := loadConfig(); err != nil {
+		log.Fatalf("load config: %v", err)
+	}
 	home, _ := os.UserHomeDir() // An empty default resolves to the working directory.
-	projectRoot := flag.String("project-root", home, "directory to browse for projects (defaults to your home directory)")
+	socket := flag.String("socket", setting("TAU_UI_SOCKET", defaultSocket()), "Tau coordinator Unix socket")
+	listen := flag.String("listen", setting("TAU_UI_LISTEN", "127.0.0.1:8787"), "address to listen on; use :8787 to accept connections from other hosts")
+	tlsCert := flag.String("tls-cert", setting("TAU_UI_TLS_CERT", ""), "TLS certificate file; serves HTTPS together with -tls-key")
+	tlsKey := flag.String("tls-key", setting("TAU_UI_TLS_KEY", ""), "TLS private key file")
+	tlsCA := flag.String("tls-ca", setting("TAU_UI_TLS_CA", ""), "public PEM CA certificate to offer without sign-in at /ca.crt")
+	projectRoot := flag.String("project-root", setting("TAU_UI_PROJECT_ROOT", home), "directory to browse for projects (defaults to your home directory)")
+	systemdUnit := flag.Bool("systemd-user-unit", false, "print a systemd user unit for Tau UI and exit")
 	flag.Parse()
-	password := os.Getenv("TAU_UI_PASSWORD")
+	root, err := filepath.Abs(*projectRoot)
+	if err != nil {
+		log.Fatalf("resolve project root: %v", err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		log.Fatalf("resolve executable: %v", err)
+	}
+	configFile, err := configPath()
+	if err != nil {
+		log.Fatalf("resolve config file: %v", err)
+	}
+	configDirPath, err := configDir()
+	if err != nil {
+		log.Fatalf("resolve config directory: %v", err)
+	}
+	if *systemdUnit {
+		// The unit carries the flags the caller passed, so the service
+		// runs the Tau UI the caller asked for. Everything else comes
+		// from the config file. Path flags become absolute because the
+		// service runs in a different working directory.
+		var args []string
+		if flagPassed("socket") {
+			args = append(args, "-socket", absPath(*socket))
+		} else if config["TAU_UI_SOCKET"] == "" {
+			args = append(args, "-socket", systemdSocketPath())
+		}
+		if flagPassed("listen") {
+			args = append(args, "-listen", *listen)
+		}
+		if flagPassed("tls-cert") {
+			args = append(args, "-tls-cert", absPath(*tlsCert), "-tls-key", absPath(*tlsKey))
+		}
+		if flagPassed("tls-ca") {
+			args = append(args, "-tls-ca", absPath(*tlsCA))
+		}
+		if flagPassed("project-root") {
+			args = append(args, "-project-root", root)
+		}
+		unit, err := systemdUserUnit(systemdUserUnitOptions{
+			Executable: executable,
+			Args:       args,
+			ConfigPath: configFile,
+			EnvDir:     configDirPath,
+			EnvFile:    configFile,
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Print(unit)
+		return
+	}
+	password := setting("TAU_UI_PASSWORD", "")
 	if (*tlsCert == "") != (*tlsKey == "") {
 		log.Fatal("Pass both -tls-cert and -tls-key, or neither.")
 	}
 	if password == "" {
-		log.Fatal("Set TAU_UI_PASSWORD to a strong password (the username is tau).")
-	}
-	root, err := filepath.Abs(*projectRoot)
-	if err != nil {
-		log.Fatalf("resolve project root: %v", err)
+		log.Fatal("Set TAU_UI_PASSWORD to a strong password (the username is tau), or put it in the config file.")
 	}
 	var caCert []byte
 	if *tlsCA != "" {
@@ -82,6 +135,27 @@ func main() {
 	if err := serve(ctx, *listen, *tlsCert, *tlsKey, *socket, password, root, caCert); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// absPath resolves a path against the working directory, or returns the
+// path unchanged when it cannot be resolved.
+func absPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	return abs
+}
+
+// flagPassed reports whether the named flag was set on the command line.
+func flagPassed(name string) bool {
+	passed := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			passed = true
+		}
+	})
+	return passed
 }
 
 func defaultSocket() string {

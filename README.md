@@ -6,7 +6,7 @@ Tau UI is a standalone, phone-first web client for `tau daemon`. It uses Go temp
 
 ## Scope
 
-Tau UI is a personal project. I wrote it for my own use, and I have no desire to turn it into a community project. Fork it and modify it however you want. The [Universal Permissive License](LICENSE) allows that, but expect the design to follow my needs, not contributions or feature requests.
+Tau UI is a personal project. I wrote it for my own use, and I have no desire to turn it into a community project. Fork it (or rewrite it in Rust, after all, that's what all the cool kids are doing now-a-days. Who would possibly rewrite something in Go when Rust exists?) and modify it however you want. The [Universal Permissive License](LICENSE) allows that, but expect the design to follow my needs, not contributions or feature requests.
 
 ## Run locally
 
@@ -26,6 +26,39 @@ Tau UI is a personal project. I wrote it for my own use, and I have no desire to
 The folder picker starts in the home directory of the user running Tau UI. Use **Search by folder name** to find subfolders at any depth below the current location. Search starts with the 10 most recently changed folders, then covers three levels of every folder before going deeper. Each search checks at most 1,000 directories, including non-matches, and skips `node_modules`, `vendor`, and `target`. To include those or hidden folders, expand **Advanced** under the search box. To browse a different directory, start Tau UI with `-project-root /path/to/projects`. The picker doesn't list symbolic links, and it lists hidden folders only when **Include hidden folders** is selected. You can still enter an absolute project path manually, including a path outside the browse root.
 
 Run the app as the same user as `tau daemon`. Pass `-socket /path/to/tau.sock` if the daemon uses a custom socket. By default Tau UI listens only on `127.0.0.1:8787`. Use `-listen` to choose another address, for example `-listen :8787` to accept connections from other hosts.
+
+## Config file
+
+Tau UI reads its settings from `$XDG_CONFIG_HOME/tau-ui/config.env`, which is `~/.config/tau-ui/config.env` unless `XDG_CONFIG_HOME` says otherwise. Set `TAU_UI_CONFIG` to read a different file. The file holds one `KEY=VALUE` per line, and `#` or `;` starts a comment:
+
+```sh
+TAU_UI_PASSWORD=your-strong-password
+TAU_UI_LISTEN=127.0.0.1:8787
+TAU_UI_SOCKET=/run/user/1000/tau/tau.sock
+TAU_UI_PROJECT_ROOT=/home/you/projects
+TAU_UI_TLS_CERT=/etc/tau-ui/cert.pem
+TAU_UI_TLS_KEY=/etc/tau-ui/key.pem
+TAU_UI_TLS_CA=/etc/tau-ui/ca.pem
+```
+
+The file holds the password, so keep it private with `chmod 600`. Tau UI warns when other users can read it. A relative path in the file resolves against the directory that holds the file, so `TAU_UI_PROJECT_ROOT=projects` means `~/.config/tau-ui/projects` for the default location.
+
+An environment variable beats the file, and a flag beats both. So `TAU_UI_PASSWORD=other go run .` overrides the file, and `-listen :8787` overrides `TAU_UI_LISTEN`.
+
+## Run it as a systemd user service
+
+Build the binary and keep it somewhere stable, then let Tau UI print a user unit:
+
+```sh
+go build -o ~/bin/tau-ui .
+~/bin/tau-ui --systemd-user-unit > ~/.config/systemd/user/tau-ui.service
+systemctl --user daemon-reload
+systemctl --user enable --now tau-ui.service
+```
+
+The unit names the config file above, so the password and the rest of the settings live in that one file rather than in the unit. Any flag you pass while generating the unit lands in `ExecStart`, so `~/bin/tau-ui --systemd-user-unit -listen :8787` keeps that address. Run the generator from the built binary, not from `go run`, because the unit points at the binary that generated it.
+
+The unit restarts Tau UI when it fails. Tau UI starts without a running coordinator and reconnects when the coordinator comes back, so the order of the two services does not matter.
 
 ## Open it from your phone
 
@@ -62,6 +95,7 @@ The standalone window hides Firefox's address bar without changing Tau UI's layo
   - **Done**: exited workers that Tau still has in its registry. This group starts collapsed.
 
   Your browser remembers whether you leave **Working** and **Waiting** open.
+
 - Use **Rename**, **Stop**, or **Restart** on an instance card. Clear the name in **Rename** to go back to the session or project name. On a narrow screen, tap **Instances** to open the full-screen list. Restart resumes the same session and requires a daemon that supports session-preserving restart. Other open tabs and devices follow the restart to the new instance and keep their unsent message and attachments. A worker running an older Tau build shows **⚠ ⟳** next to its status. Select it to restart that worker on the current build. Tau UI asks first if the worker may have a run in progress.
 - Read Markdown messages with syntax-highlighted fenced code. Tau UI renders both on the server and sends HTML fragments to HTMX. Tool runs have their own rows in the transcript. Expand a row to see its arguments and output or live progress. Images you send appear inline in your message.
 - Send a prompt, queue a follow-up, interrupt a run, or answer a pending input request. In the message box, press **Control+Enter** (**Command+Enter** on macOS) to send. **Enter** inserts a newline. When Tau is working, **Send** steers the current turn and **Follow up** queues a later message.
@@ -74,6 +108,7 @@ The standalone window hides Firefox's address bar without changing Tau UI's layo
   - **Tools**: turn MCP servers and plugins on or off, reconnect a server, or sign in to one. A sign-in link appears in the conversation as an input request.
 
   Type **/** in the message box to pick a command. Commands that need no extra UI, such as `/compact`, `/retry`, and `/new`, run when you send them, and text after `/compact` becomes its instructions. Commands with choices, such as `/model`, open the matching control. Tau adds skill, prompt, and plugin commands to the message so you can type their arguments. Session settings apply to the current session and reset when you start or resume another. Some controls need a Tau build that reports them; older workers show a note instead.
+
 - Type **@** in the message box to refer to a file or folder in the instance's project. Tau UI asks the instance for matching paths as you type. Select a folder to keep going into it, or a file to finish. When you send the message, the instance attaches each `@path` from its own disk, and a folder becomes a reference to its path. A path that doesn't exist stays as plain text. Paths are relative to the instance's working directory. You can also use `~/` or an absolute path. Suggestions and attaching need a Tau build from `d5fcb83` or later. On older workers, Tau UI sends `@` text as typed.
 - Tau UI resumes updates after a dropped connection. The conversation refreshes about once a second while visible. When a message, command, or output is too long for a refresh, Tau UI shows a preview. Select **Show full content** to load the rest into that message. The app keeps unsent text in the current browser tab and clears the composer only after Tau acknowledges the send. It doesn't automatically retry sends.
 
