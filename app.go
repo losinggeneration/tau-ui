@@ -31,6 +31,7 @@ type app struct {
 	restarts    *restartWatch
 	hub         *eventHub
 	projectRoot string
+	projects    *projectStore
 }
 
 var errDial = errors.New("Can't reach Tau. Check that the daemon is running.")
@@ -58,6 +59,9 @@ type instance struct {
 	coord.Instance
 	Label, Badge, Limit        string
 	Active, Restart, Dismissed bool
+	// Project is the project id a scoped list stamps on its cards, so a
+	// card's link opens the conversation with the same project sidebar.
+	Project string
 }
 
 // DisplayName is the instance name, then the session name, then the project
@@ -162,11 +166,20 @@ func groupInstances(items []instance) []instanceGroup {
 }
 
 func (a app) loadRegistry(ctx context.Context, c *client.CoordinatedClient, active string) (registry, error) {
-	var v registry
+	cards, err := a.loadCards(ctx, c, active)
+	if err != nil {
+		return registry{}, err
+	}
+	return registryOf(cards, active), nil
+}
+
+// loadCards fetches every instance and turns it into a sidebar card, most
+// recently active first.
+func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active string) ([]instance, error) {
 	restart := restartSupported(c)
 	items, err := c.ListInstances(ctx)
 	if err != nil {
-		return v, err
+		return nil, err
 	}
 	sortTimes := a.inbox.sortTimes(c.Generation(), items)
 	slices.SortFunc(items, func(a, b coord.Instance) int {
@@ -177,13 +190,19 @@ func (a app) loadRegistry(ctx context.Context, c *client.CoordinatedClient, acti
 	for _, item := range items {
 		i := summary(item)
 		i.Active, i.Restart, i.Dismissed = i.ID == active, restart, dismissed[i.ID]
-		if i.Active {
-			v.Current = i
-		}
 		cards = append(cards, i)
 	}
-	v.Groups = groupInstances(cards)
-	return v, nil
+	return cards, nil
+}
+
+// registryOf turns cards into the sidebar registry: state groups plus the
+// open conversation's card.
+func registryOf(cards []instance, active string) registry {
+	v := registry{Groups: groupInstances(cards)}
+	if at := slices.IndexFunc(cards, func(i instance) bool { return i.Active }); at >= 0 {
+		v.Current = cards[at]
+	}
+	return v
 }
 
 func (a app) instances(w http.ResponseWriter, r *http.Request) {
@@ -205,6 +224,10 @@ type pageView struct {
 	ID, Session, CWD string
 	Feed             feedView
 	Before           string
+	// Projects marks the Projects sidebar; Project is set when that sidebar
+	// is scoped to one project, including on its conversations.
+	Projects *projectsView
+	Project  *project
 }
 
 // DisplayName names the open conversation.
@@ -214,16 +237,24 @@ func (v pageView) DisplayName() string {
 
 func (a app) page(w http.ResponseWriter, r *http.Request) {
 	v := pageView{ID: r.PathValue("id")}
+	if pid := r.URL.Query().Get("project"); pid != "" {
+		if p, ok := a.projects.get(pid); ok {
+			v.Project = &p
+		}
+	}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
-		list, err := a.loadRegistry(ctx, c, v.ID)
-		v.Registry = list
+		cards, err := a.loadCards(ctx, c, v.ID)
 		if err != nil {
 			return err
 		}
+		if v.Project != nil {
+			cards = projectCards(cards, *v.Project)
+		}
+		v.Registry = registryOf(cards, v.ID)
 		if v.ID == "" {
 			return nil
 		}
-		v.CWD, v.Session = list.Current.CWD, list.Current.SessionID
+		v.CWD, v.Session = v.Registry.Current.CWD, v.Registry.Current.SessionID
 		f, err := snapshot(ctx, c, v.ID, "")
 		if err != nil {
 			v.Feed.Error = err.Error()
@@ -1008,6 +1039,16 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 		result(w, "", err)
 		return
 	}
-	w.Header().Set("HX-Redirect", "/worker/"+url.PathEscape(inst.ID))
+	w.Header().Set("HX-Redirect", a.startRedirect(inst.ID, cwd, r.PostForm.Get("project")))
 	w.WriteHeader(http.StatusOK)
+}
+
+// startRedirect is where a started instance opens: its conversation, keeping
+// the project scope when the start came from a project's panel.
+func (a app) startRedirect(id, cwd, project string) string {
+	location := "/worker/" + url.PathEscape(id)
+	if p, ok := a.projects.get(project); ok && under(p.Path, cwd) {
+		location += "?project=" + url.QueryEscape(p.ID)
+	}
+	return location
 }

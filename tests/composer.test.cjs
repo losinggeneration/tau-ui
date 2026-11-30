@@ -38,7 +38,7 @@ test("composer shortcut activates Send without changing plain Enter", () => {
   assert.equal(clicks, 2);
 });
 
-function composerHarness(text, store = new Map()) {
+function composerHarness(text, store = new Map(), search = "") {
   const handlers = {};
   const posts = [];
   const element = extra => ({
@@ -60,7 +60,7 @@ function composerHarness(text, store = new Map()) {
       body: { addEventListener: (name, handler) => { (handlers[name] ??= []).push(handler); } },
       addEventListener() {},
     },
-    location: { pathname: "/worker/w" },
+    location: { pathname: "/worker/w", search },
     sessionStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
     localStorage: { getItem: () => null, setItem() {} },
     EventSource: class { addEventListener() {} close() {} },
@@ -120,6 +120,26 @@ test("a command with choices opens the controls, and other text is still sent", 
     assert.equal(h.posts.length, 0, text);
     assert.equal(h.prompt.value, text);
   }
+});
+
+test("a project-scoped page keeps the project in its control requests", () => {
+  // /new and /resume both redirect, so the scope has to travel with them.
+  const fresh = composerHarness("/new", new Map(), "?project=abc");
+  assert.equal(fresh.send(), true);
+  assert.equal(fresh.posts[0].url, "/worker/w/controls");
+  assert.equal(fresh.posts[0].values.project, "abc");
+
+  const plain = composerHarness("/new");
+  assert.equal(plain.send(), true);
+  assert.equal(plain.posts[0].values.project, "");
+
+  const resume = composerHarness("/resume", new Map(), "?project=abc");
+  resume.send();
+  assert.equal(resume.controls.open, true);
+  assert.deepEqual(
+    resume.posts.filter(post => post.method === "GET").map(post => post.url),
+    ["/worker/w/controls?tab=sessions&session=session&project=abc"],
+  );
 });
 
 test("a failed compact puts its instructions back", async () => {

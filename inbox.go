@@ -115,8 +115,9 @@ func (o *inboxOrder) dismissLimit(i coord.Instance) {
 	o.saveDismissed()
 }
 
-// dismissalsPath follows the XDG state directory convention.
-func dismissalsPath() (string, error) {
+// statePath names a file in the Tau UI state directory, following the XDG
+// state directory convention.
+func statePath(name string) (string, error) {
 	dir := os.Getenv("XDG_STATE_HOME")
 	if dir == "" {
 		home, err := os.UserHomeDir()
@@ -125,7 +126,7 @@ func dismissalsPath() (string, error) {
 		}
 		dir = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(dir, "tau-ui", "dismissed-limits.json"), nil
+	return filepath.Join(dir, "tau-ui", name), nil
 }
 
 // loadDismissed restores dismissals. Without a readable file the UI still

@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -109,9 +110,12 @@ type pickEntry struct {
 
 type controlsView struct {
 	ID, Session, Tab, Error, Notice string
-	State                           workerState
-	InstanceName                    string
-	Stats                           *sdk.SessionStats
+	// Project is the page's project scope, so a redirected action (new,
+	// resume, fork) lands back in the project's sidebar.
+	Project      string
+	State        workerState
+	InstanceName string
+	Stats        *sdk.SessionStats
 	// Model tab.
 	Models         []modelOption
 	PinnedModel    string
@@ -310,7 +314,7 @@ func (v controlsView) NoThinking() bool {
 
 func (a app) controls(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: q.Get("tab")}
+	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: q.Get("tab"), Project: q.Get("project")}
 	err := a.rpc(r, 8*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		return loadControls(ctx, c, &v)
 	})
@@ -325,7 +329,7 @@ func (a app) controls(w http.ResponseWriter, r *http.Request) {
 
 func (a app) controlsPick(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: "session", Pick: q.Get("kind")}
+	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: "session", Pick: q.Get("kind"), Project: q.Get("project")}
 	name := map[string]string{"fork": "get_fork_entries", "forget": "get_forget_entries"}[v.Pick]
 	if name == "" {
 		http.Error(w, "Unknown picker", http.StatusBadRequest)
@@ -354,7 +358,7 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	v := controlsView{ID: r.PathValue("id"), Session: f.Get("session"), Tab: f.Get("tab")}
+	v := controlsView{ID: r.PathValue("id"), Session: f.Get("session"), Tab: f.Get("tab"), Project: f.Get("project")}
 	action, value := f.Get("action"), f.Get("value")
 	enabled := f.Get("enabled") == "on"
 	// A command run from the composer reports in the composer's notice line.
@@ -429,7 +433,15 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		v.Error = fmt.Sprintf("Unknown action %q.", action)
 	}
+	var scope string
 	err := a.rpc(r, timeout+10*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
+		defer func() {
+			// A redirected action keeps the project's sidebar while the
+			// conversation's instance still lives in that project.
+			if redirect {
+				scope = a.projectScope(ctx, c, v.ID, v.Project)
+			}
+		}()
 		if name != "" {
 			if guard && v.Session != "" {
 				s, err := c.Snapshot(ctx, v.ID)
@@ -487,7 +499,11 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 		v.Error, v.Notice = err.Error(), ""
 	}
 	if redirect && err == nil && v.Error == "" {
-		w.Header().Set("HX-Redirect", "/worker/"+v.ID)
+		location := "/worker/" + url.PathEscape(v.ID)
+		if scope != "" {
+			location += "?project=" + url.QueryEscape(scope)
+		}
+		w.Header().Set("HX-Redirect", location)
 		return
 	}
 	if v.Error == "" {

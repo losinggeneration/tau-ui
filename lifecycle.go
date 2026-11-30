@@ -61,9 +61,17 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostForm.Get("active") == id {
+		// A card in a project's list keeps the sidebar on that project.
+		p, scoped := a.projects.get(r.PostForm.Get("project"))
 		location := "/"
+		if scoped {
+			location = "/projects/" + url.PathEscape(p.ID)
+		}
 		if op == "restart" {
 			location = "/worker/" + url.PathEscape(next.ID)
+			if scoped {
+				location += "?project=" + url.QueryEscape(p.ID)
+			}
 		}
 		w.Header().Set("HX-Redirect", location)
 	} else {

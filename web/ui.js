@@ -1,7 +1,7 @@
 "use strict";
 
 const feed = document.querySelector("#feed");
-const instances = document.querySelector("#instance-list");
+let instances = document.querySelector("#instance-list");
 const viewport = document.querySelector("#scroll-feed");
 const composer = document.querySelector("#prompt-form");
 const promptBox = document.querySelector("#prompt");
@@ -12,10 +12,10 @@ const attachmentStatus = document.querySelector("#attachment-status");
 const queuePanel = document.querySelector("#queue-panel");
 const queueItems = document.querySelector("#queue-items");
 const queueEditor = document.querySelector("#queue-editor");
-const browseProject = document.querySelector("#browse-project");
 const projectPicker = document.querySelector("#project-picker");
 const projectDirList = document.querySelector("#project-dir-list");
 const projectDirNotice = document.querySelector("#project-dir-notice");
+let pickerButton;
 let submittedText;
 let submittedFiles;
 let openExecutions = new Set();
@@ -361,12 +361,16 @@ function followInstance(id) {
   if (from === to || !from.startsWith("/worker/")) return;
   const active = `/instances?active=${from.slice("/worker/".length)}`;
   const routes = ["hx-get", "hx-post", "action", "src", "data-commands", "data-copy-reply", "data-full"];
-  history.replaceState(null, "", to);
+  // The address bar keeps the project query so the sidebar stays scoped.
+  history.replaceState(null, "", to + (location.search ?? ""));
   for (const element of document.querySelectorAll(routes.map(name => `[${name}]`).join())) {
     for (const name of routes) {
       const value = element.getAttribute(name);
       if (value?.startsWith(`${from}/`)) element.setAttribute(name, to + value.slice(from.length));
       else if (value === active) element.setAttribute(name, `/instances?active=${encodeURIComponent(id)}`);
+      else if (value?.startsWith("/projects/") && value.includes("?active=")) {
+        element.setAttribute(name, `${value.slice(0, value.indexOf("?active="))}?active=${encodeURIComponent(id)}`);
+      }
     }
   }
   htmx.process(document.body);
@@ -419,7 +423,7 @@ function requestError(event) {
     problem.className = "error";
     problem.textContent = "No confirmation. Check the instance list before trying again.";
     document.querySelector("#lifecycle-notice").append(problem);
-  } else if (browseProject && (source === browseProject || projectPicker.contains(source))) {
+  } else if (source?.matches?.("[data-browse]") || (projectPicker && projectPicker.contains(source))) {
     projectDirNotice.textContent = "Could not load folders. Try again or enter the path manually.";
     projectDirNotice.classList.add("error");
   } else if (source?.id === "notice") {
@@ -444,19 +448,21 @@ for (const name of ["responseError", "sendError", "timeout"]) {
 projectPicker?.addEventListener("click", event => {
   const folder = event.target.closest("[data-project-path]");
   if (!folder) return;
-  const directory = document.querySelector("#directory");
-  directory.value = folder.dataset.projectPath;
+  const field = document.querySelector(pickerButton?.dataset.browse ?? "#directory");
+  if (!field) return;
+  field.value = folder.dataset.projectPath;
   projectPicker.close();
   // The submit button is disabled during the request, so keep focus on the field.
-  directory.focus();
-  browseProject.form.requestSubmit();
+  field.focus();
+  if (pickerButton?.hasAttribute("data-browse-submit")) pickerButton.form.requestSubmit();
 });
 
 document.body.addEventListener("htmx:beforeRequest", event => {
   if (!projectPicker || event.detail.target !== projectDirList || event.defaultPrevented) return;
-  if (event.detail.elt === browseProject) {
+  if (event.detail.elt?.matches?.("[data-browse]")) {
+    pickerButton = event.detail.elt;
     projectDirList.replaceChildren();
-    browseProject.focus();
+    pickerButton.focus();
     projectPicker.showModal();
   }
   projectDirNotice.classList.remove("error");
@@ -469,6 +475,15 @@ document.body.addEventListener("htmx:afterSwap", event => {
   projectPicker.scrollTop = 0;
   (projectDirList.querySelector("[data-project-search-status]") ??
     projectDirList.querySelector("[data-project-location]"))?.focus({preventScroll: true});
+});
+
+// A sidebar swap moves the address bar, so a refresh reopens the same view.
+// Conversations keep theirs: the canonical sidebar comes from the URL there.
+document.body.addEventListener("htmx:afterSwap", event => {
+  if (event.detail.target?.id !== "sidebar-view") return;
+  const target = event.detail.xhr?.getResponseHeader?.("X-Tau-Location");
+  if (target && !location.pathname.startsWith("/worker/")) history.replaceState(null, "", target);
+  bindInstanceList();
 });
 
 // Working and Waiting persist across visits; Done starts closed on each page.
@@ -484,17 +499,23 @@ function restoreInstanceGroups() {
   }
 }
 
-instances?.addEventListener("toggle", event => {
-  const group = event.target;
-  const name = group.dataset.instanceGroup;
-  if (!Object.hasOwn(instanceGroups, name) || !instances.contains(group)) return;
-  instanceGroups[name] = group.open;
-  if (name !== "done") {
-    try { localStorage.setItem(`tau-ui:${name}-open`, String(group.open)); }
-    catch { /* Keep the setting in memory if storage isn't available. */ }
-  }
-}, true);
-restoreInstanceGroups();
+// A sidebar view swap replaces the list node, so the toggle listener and the
+// swap guards rebind to the fresh one.
+function bindInstanceList() {
+  instances = document.querySelector("#instance-list");
+  instances?.addEventListener("toggle", event => {
+    const group = event.target;
+    const name = group.dataset.instanceGroup;
+    if (!Object.hasOwn(instanceGroups, name) || !instances.contains(group)) return;
+    instanceGroups[name] = group.open;
+    if (name !== "done") {
+      try { localStorage.setItem(`tau-ui:${name}-open`, String(group.open)); }
+      catch { /* Keep the setting in memory if storage isn't available. */ }
+    }
+  }, true);
+  restoreInstanceGroups();
+}
+bindInstanceList();
 
 function instanceCardFocused() {
   return instances?.contains(document.activeElement) && !!document.activeElement.closest(".instance-card");
@@ -704,9 +725,22 @@ function applyMeters() {
   }
 }
 
+// The project scope lives in the page's query, so panel requests keep it:
+// a redirected action (new, resume, fork) lands back in the project instead
+// of dropping to the full Instances view.
+function projectScope() {
+  const match = /[?&]project=([^&]*)/.exec(location.search ?? "");
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+function projectQuery() {
+  const project = projectScope();
+  return project ? `&project=${encodeURIComponent(project)}` : "";
+}
+
 function controlsURL(tab) {
   const session = composer?.elements.session.value ?? "";
-  return `${location.pathname}/controls?tab=${tab}&session=${encodeURIComponent(session)}`;
+  return `${location.pathname}/controls?tab=${tab}&session=${encodeURIComponent(session)}${projectQuery()}`;
 }
 
 function selectTab(tab) {
@@ -737,7 +771,7 @@ function directAction(action, value = "", busy = "") {
   };
   htmx.ajax("POST", `${location.pathname}/controls`, {
     source: "#notice", target: "#notice",
-    values: { action, value, session: composer.elements.session.value, inline: "1" },
+    values: { action, value, session: composer.elements.session.value, project: projectScope(), inline: "1" },
   }).then(restore, restore);
 }
 
@@ -857,8 +891,8 @@ const builtinCommands = [
   { name: "retry", description: "Resume an interrupted or failed run", run: () => directAction("retry") },
   { name: "new", description: "Start a new session", run: () => directAction("new") },
   { name: "resume", description: "Resume a saved session", run: () => openControls("sessions") },
-  { name: "fork", description: "Fork from a message", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=fork&session=${encodeURIComponent(composer.elements.session.value)}`, { target: controlsBody })) },
-  { name: "forget", description: "Drop messages from a picked point onward", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=forget&session=${encodeURIComponent(composer.elements.session.value)}`, { target: controlsBody })) },
+  { name: "fork", description: "Fork from a message", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=fork&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { target: controlsBody })) },
+  { name: "forget", description: "Drop messages from a picked point onward", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=forget&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { target: controlsBody })) },
   { name: "name", description: "Name this session", args: true, run: text => text ? directAction("name", text) : openControls("session") },
   { name: "instance-name", description: "Name this instance", args: true, run: text => text ? directAction("instance_name", text) : openControls("session") },
   { name: "copy", description: "Copy the last reply", run: () => { const b = document.createElement("button"); b.dataset.copyReply = `${location.pathname}/last-reply`; copyLastReply(b).then(() => { const copied = b.textContent === "Copied"; toast(copied ? "Copied the last reply." : "Couldn't copy the last reply.", !copied); }); } },

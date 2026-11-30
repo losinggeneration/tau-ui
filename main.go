@@ -233,10 +233,16 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	hub := newEventHub()
 	a := app{socket: socket, inbox: &inboxOrder{hub: hub}, restarts: newRestartWatch(), hub: hub, projectRoot: projectRoot}
 	a.restarts.hub = hub
-	if path, err := dismissalsPath(); err != nil {
+	if path, err := statePath("dismissed-limits.json"); err != nil {
 		log.Printf("find dismissed usage limits: %v", err)
 	} else {
 		a.inbox.loadDismissed(path)
+	}
+	if path, err := statePath("projects.json"); err != nil {
+		log.Printf("find projects store: %v", err)
+		a.projects = newProjectStore("") // In-memory only.
+	} else {
+		a.projects = newProjectStore(path)
 	}
 	go a.inbox.follow(ctx, socket)
 	go a.restarts.follow(ctx, socket)
@@ -266,6 +272,13 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("POST /worker/{id}/complete", a.completePath)
 	mux.HandleFunc("GET /project-dirs", a.projectDirs)
 	mux.HandleFunc("POST /start", a.start)
+	mux.HandleFunc("GET /projects", a.projectsPage)
+	mux.HandleFunc("GET /sidebar", a.sidebar)
+	mux.HandleFunc("GET /projects/list", a.projectsList)
+	mux.HandleFunc("GET /projects/{id}", a.showProject)
+	mux.HandleFunc("GET /projects/{id}/list", a.projectList)
+	mux.HandleFunc("POST /projects", a.addProject)
+	mux.HandleFunc("POST /projects/{id}/remove", a.removeProject)
 	mux.HandleFunc("GET /app.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFileFS(w, r, web, "web/app.webmanifest")

@@ -96,6 +96,8 @@ The standalone window hides Firefox's address bar without changing Tau UI's layo
 
   Your browser remembers whether you leave **Working** and **Waiting** open.
 
+- Switch the sidebar to **Projects** to group instances by project. A project is a named directory on the Tau host, listed as a row with its running instance count. Select a project to open it, even when nothing runs in it: the sidebar becomes the same grouped list as **Instances**, scoped to that project, with the project's name beside the selector and **Start an instance** set up for the project's directory. Selecting an instance in the list opens its conversation without leaving the project, and starting one from **Start an instance** opens it there too. Selecting a project, or switching between **Instances** and **Projects**, swaps the sidebar in place without reloading the page, and the address follows so a refresh reopens the view. Select **Projects** again to go back to the list. **Add a project** stores a directory with an optional name that defaults to the folder's name; **Remove project** forgets it, and its instances keep running. Tau UI stores projects in `$XDG_STATE_HOME/tau-ui/projects.json`, or `~/.local/state/tau-ui/projects.json` if `XDG_STATE_HOME` isn't set.
+
 - Use **Rename**, **Stop**, or **Restart** on an instance card. Clear the name in **Rename** to go back to the session or project name. On a narrow screen, tap **Instances** to open the full-screen list. Restart resumes the same session and requires a daemon that supports session-preserving restart. Other open tabs and devices follow the restart to the new instance and keep their unsent message and attachments. A worker running an older Tau build shows **⚠ ⟳** next to its status. Select it to restart that worker on the current build. Tau UI asks first if the worker may have a run in progress.
 - Read Markdown messages with syntax-highlighted fenced code. Tau UI renders both on the server and sends HTML fragments to HTMX. Tool runs have their own rows in the transcript. Expand a row to see its arguments and output or live progress. Images you send appear inline in your message.
 - Send a prompt, queue a follow-up, interrupt a run, or answer a pending input request. In the message box, press **Control+Enter** (**Command+Enter** on macOS) to send. **Enter** inserts a newline. When Tau is working, **Send** steers the current turn and **Follow up** queues a later message.
@@ -121,7 +123,7 @@ go test -race ./...
 go vet ./...
 ```
 
-If Node.js is available, run `node --test tests/composer.test.cjs` to check the keyboard shortcut.
+If Node.js is available, run `node --test tests/*.test.cjs` to check the browser scripts.
 
 The integration test exercises the HTTP app against a fake coordinator on a Unix socket. On a physical phone, check that the composer stays usable with the keyboard open, and that a reply continues updating after you lock and unlock the phone.
 

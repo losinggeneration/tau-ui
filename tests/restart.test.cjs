@@ -14,14 +14,14 @@ function element(attributes) {
   };
 }
 
-function harness() {
+function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": "/instances?active=old" }) {
   const handlers = {};
   const calls = [];
   const feed = { ...element({ "hx-get": "/worker/old/feed?session=s" }), firstElementChild: null, lastResponse: "same" };
-  const list = element({ "hx-get": "/instances?active=old" });
+  const list = element(listAttrs);
   const other = element({ "hx-post": "/worker/older/lifecycle" });
   const body = { addEventListener(name, handler) { (handlers[name] ??= []).push(handler); } };
-  const location = { pathname: "/worker/old" };
+  const location = { pathname, search };
   const document = {
     body, hidden: false, activeElement: body, addEventListener() {},
     createElement: () => ({ className: "", textContent: "" }),
@@ -40,7 +40,12 @@ function harness() {
     const detail = { elt: feed, xhr: { getResponseHeader: name => headers[name] ?? null } };
     for (const handler of handlers["htmx:responseError"]) handler({ detail });
   };
-  return { calls, failFeed, feed, list, other, location };
+  const fire = (name, detail) => {
+    const event = { detail, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
+    for (const handler of handlers[name] ?? []) handler(event);
+    return event;
+  };
+  return { calls, failFeed, feed, fire, list, other, location };
 }
 
 test("a replacement moves the page in place", () => {
@@ -59,4 +64,30 @@ test("a restarting instance stays on the page until it's replaced", () => {
   failFeed({ "X-Tau-Instance-State": "restarting" });
   assert.equal(location.pathname, "/worker/old");
   assert.deepEqual(calls, []);
+});
+
+test("a replacement keeps the conversation inside its project", () => {
+  const { failFeed, feed, list, location } = harness("/worker/old", "?project=p1", { "hx-get": "/projects/p1/list?active=old" });
+  failFeed({ "X-Tau-Replacement": "new" });
+  assert.equal(location.pathname, "/worker/new?project=p1");
+  assert.equal(feed.attributes["hx-get"], "/worker/new/feed?session=s");
+  assert.equal(list.attributes["hx-get"], "/projects/p1/list?active=new");
+});
+
+test("a sidebar swap moves the address bar to the switched view", () => {
+  const { fire, location } = harness("/");
+  fire("htmx:afterSwap", {
+    target: { id: "sidebar-view" },
+    xhr: { getResponseHeader: name => name === "X-Tau-Location" ? "/projects/p1" : null },
+  });
+  assert.equal(location.pathname, "/projects/p1");
+});
+
+test("a conversation keeps its URL when only its sidebar swaps", () => {
+  const { fire, location } = harness();
+  fire("htmx:afterSwap", {
+    target: { id: "sidebar-view" },
+    xhr: { getResponseHeader: () => "/" },
+  });
+  assert.equal(location.pathname, "/worker/old");
 });

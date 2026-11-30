@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyEnabled":false}'>
-  <title>{{if .ID}}{{.DisplayName}} · {{end}}Tau UI</title>
+  <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/code.css">
@@ -16,22 +16,8 @@
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">τ</span><strong>Tau UI</strong></a>
   </header>
   <div class="layout">
-    <aside class="sidebar" aria-label="Instances">
-      <div class="sidebar-heading"><h1>Instances</h1></div>
-      <div id="lifecycle-notice" class="notice" role="status"></div>
-      <div id="instance-list" class="instance-list" hx-get="/instances?active={{.ID}}" hx-trigger="every 30s, instanceListRefresh from:body" hx-sync="this:abort">
-        {{template "instances" .Registry}}
-      </div>
-      <details class="start-panel">
-        <summary>Start an instance</summary>
-        <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find #browse-project, find button[type=submit]" class="mutation">
-          <label for="directory">Project directory on the Tau host</label>
-          <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
-          <button id="browse-project" type="button" class="quiet" aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace" hx-disabled-elt="unset">Browse folders</button>
-          <button type="submit" class="primary">Start instance</button>
-          <div id="start-notice" class="notice" role="status"></div>
-        </form>
-      </details>
+    <aside class="sidebar" aria-label="Sidebar">
+      {{template "sidebar-body" .}}
       <dialog id="project-picker" aria-labelledby="project-picker-title" hx-target="#project-dir-list" hx-sync="#project-dir-list:drop" hx-disabled-elt="#project-dir-list [data-project-path]">
         <header>
           <h2 id="project-picker-title">Project folder</h2>
@@ -44,7 +30,7 @@
     {{if .ID}}
     <main class="workspace">
       <header class="workspace-header">
-        <a class="back button quiet" href="/">Instances</a>
+        {{if .Project}}<a class="back button quiet" href="/projects/{{.Project.ID}}">Projects</a>{{else}}<a class="back button quiet" href="/">Instances</a>{{end}}
         <div class="workspace-title"><p class="eyebrow">Conversation</p><h1 id="workspace-name">{{.DisplayName}}</h1>
           {{if .CWD}}<p class="instance-path" title="{{.CWD}}">{{.CWD}}</p>{{end}}
         </div>
@@ -184,6 +170,85 @@
 {{end}}
 {{end}}
 
+{{define "sidebar-body"}}
+<div id="sidebar-view">
+  <div class="sidebar-heading">
+    <nav class="sidebar-views" aria-label="Sidebar views">
+    {{if .Project}}
+    <a href="/" hx-get="/sidebar{{if .ID}}?active={{.ID}}{{end}}" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML" aria-current="true">Projects</a>
+    {{else if .Projects}}
+    <a href="/" hx-get="/sidebar" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><span aria-current="page">Projects</span>
+    {{else}}
+    <span aria-current="page">Instances</span><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML">Projects</a>
+    {{end}}
+    </nav>
+    {{if .Project}}<a class="sidebar-project" href="/projects/{{.Project.ID}}" title="{{.Project.Path}}">{{.Project.Name}}</a>{{end}}
+  </div>
+  <div id="lifecycle-notice" class="notice" role="status"></div>
+  <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:body" hx-sync="this:abort">
+    {{if and .Projects (not .Project)}}{{template "projects" .Projects}}{{else}}{{template "instances" .Registry}}{{end}}
+  </div>
+  {{if .Project}}
+  <details class="start-panel">
+    <summary>Start an instance</summary>
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find button" class="mutation">
+      <input type="hidden" name="cwd" value="{{.Project.Path}}">
+      <input type="hidden" name="project" value="{{.Project.ID}}">
+      <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
+      <div id="start-notice" class="notice" role="status"></div>
+    </form>
+    <form method="post" action="/projects/{{.Project.ID}}/remove" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disabled-elt="find button">
+      <button type="submit" class="quiet">Remove project</button>
+    </form>
+  </details>
+  {{else if .Projects}}
+  <details class="start-panel">
+    <summary>Add a project</summary>
+    <form method="post" action="/projects" hx-post="/projects" hx-target="#add-project-notice" hx-disabled-elt="find #browse-project-path, find button[type=submit]" class="mutation">
+      <label for="project-name">Name</label>
+      <input id="project-name" name="name" placeholder="Defaults to the folder's name" maxlength="64" autocomplete="off">
+      <label for="project-path">Directory on the Tau host</label>
+      <input id="project-path" name="path" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
+      <button id="browse-project-path" type="button" class="quiet" data-browse="#project-path" aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace" hx-disabled-elt="unset">Browse folders</button>
+      <button type="submit" class="primary">Add project</button>
+      <div id="add-project-notice" class="notice" role="status"></div>
+    </form>
+  </details>
+  {{else}}
+  <details class="start-panel">
+    <summary>Start an instance</summary>
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find #browse-project, find button[type=submit]" class="mutation">
+      <label for="directory">Project directory on the Tau host</label>
+      <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
+      <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace" hx-disabled-elt="unset">Browse folders</button>
+      <button type="submit" class="primary">Start instance</button>
+      <div id="start-notice" class="notice" role="status"></div>
+    </form>
+  </details>
+  {{end}}
+</div>
+{{end}}
+
+{{define "projects"}}
+{{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
+{{range .Groups}}
+<a class="option project-row" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
+  <span class="row-title">{{.Project.Name}}</span>
+  <span class="instance-count">{{len .Items}}</span>
+  <span class="chevron" aria-hidden="true"></span>
+</a>
+{{else}}
+<p class="hint">No projects yet. Add one below.</p>
+{{end}}
+{{if .Other}}
+<details class="instance-group">
+  <summary>Other folders <span class="instance-count">{{len .Other}}</span></summary>
+  <div class="instance-lane">{{range .Other}}{{template "instance-card" .}}{{end}}</div>
+</details>
+{{end}}
+{{end}}
+{{end}}
+
 {{define "instance-preview"}}
   <div class="instance-main"><span class="instance-name">{{.DisplayName}}</span>{{if and .Outdated (ne .LinkState "exited") (not .Updatable)}}<span class="instance-outdated" role="img" aria-label="Out of date" title="Running an older Tau build. It can't be restarted from here right now.">⚠︎</span>{{end}}<span class="badge" data-state="{{.Badge}}" title="{{.Label}}"><span class="badge-label">{{.Label}}</span></span></div>
   {{if and .Name .SessionName (ne .Name .SessionName)}}<span class="instance-path" title="Session: {{.SessionName}}">{{.SessionName}}</span>{{end}}
@@ -196,12 +261,12 @@
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
     {{else}}
-    <a href="/worker/{{.ID}}" class="instance" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</a>
+    <a href="/worker/{{.ID}}{{if .Project}}?project={{.Project}}{{end}}" class="instance" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</a>
     {{end}}
     {{if .Updatable}}
     <form class="instance-update" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disabled-elt="find button" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Restart it anyway?"{{end}}>
       <input type="hidden" name="session" value="{{.SessionID}}">
-      <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">
+      <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
       <input type="hidden" name="op" value="restart">
       <button class="quiet" type="submit" aria-label="Out of date. Restart {{.DisplayName}} on the current Tau build" title="Out of date. Restart on the current Tau build." data-busy-label="Restarting…">⚠︎ ⟳</button>
     </form>
@@ -223,14 +288,14 @@
       {{end}}
       <form method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-confirm="Stop {{.DisplayName}}?">
         <input type="hidden" name="session" value="{{.SessionID}}">
-        <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">
+        <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
         <input type="hidden" name="op" value="stop">
         <button class="quiet" type="submit" aria-label="Stop {{.DisplayName}}" data-busy-label="Stopping…">Stop</button>
       </form>
       {{if .Restart}}
       <form method="post" hx-post="/worker/{{.ID}}/lifecycle">
         <input type="hidden" name="session" value="{{.SessionID}}">
-        <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">
+        <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
         <input type="hidden" name="op" value="restart">
         <button class="quiet" type="submit" aria-label="Restart {{.DisplayName}}" data-busy-label="Restarting…">Restart</button>
       </form>
@@ -423,7 +488,7 @@
 {{else}}{{template "controls-session" .}}{{end}}
 {{end}}
 
-{{define "control-hidden"}}<input type="hidden" name="session" value="{{.Session}}"><input type="hidden" name="tab" value="{{.Tab}}">{{if eq .Tab "model"}}<input type="hidden" name="pinned_model" value="{{.PinnedModel}}">{{end}}{{end}}
+{{define "control-hidden"}}<input type="hidden" name="session" value="{{.Session}}"><input type="hidden" name="tab" value="{{.Tab}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}{{if eq .Tab "model"}}<input type="hidden" name="pinned_model" value="{{.PinnedModel}}">{{end}}{{end}}
 
 {{define "controls-session"}}
 <div data-panel="session">
@@ -599,7 +664,7 @@
 
 {{define "controls-pick"}}
 <div data-panel="session">
-<button type="button" class="quiet back-link" hx-get="/worker/{{.ID}}/controls?tab=session&amp;session={{.Session}}" hx-target="#controls-body">‹ Back</button>
+<button type="button" class="quiet back-link" hx-get="/worker/{{.ID}}/controls?tab=session&amp;session={{.Session}}{{if .Project}}&amp;project={{.Project}}{{end}}" hx-target="#controls-body">‹ Back</button>
 <h3 class="group-title">{{if eq .Pick "fork"}}Fork from a message{{else}}Forget from a message{{end}}</h3>
 <p class="hint">{{if eq .Pick "fork"}}Start a new session that branches at the message you choose.{{else}}Remove the message you choose and everything after it from this session.{{end}}</p>
 <ul class="card-list">

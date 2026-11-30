@@ -257,7 +257,17 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if err := os.Symlink("../outside", filepath.Join(projectRoot, "shortcut")); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	// The fake worker runs in this directory, so its conversation belongs to
+	// the project and a redirected action can keep the project's sidebar.
+	projects := filepath.Join(state, "tau-ui", "projects.json")
+	if err := os.MkdirAll(filepath.Dir(projects), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(projects, []byte(`{"pj":{"id":"pj","name":"Test","path":"/home/test/project"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h := newApp(t.Context(), socket, "test-password", projectRoot, nil)
 	request := func(method, path string, auth bool, origin string, form url.Values) *httptest.ResponseRecorder {
 		t.Helper()
@@ -556,7 +566,9 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/controls?tab=tools&session=session", "Sign-in needed", ""},
 		{"/worker/worker/controls?tab=tools&session=session", "can't report plugins yet", ""},
 		{"/worker/worker/controls?tab=model&session=old", "switched sessions", ""},
-		{"/worker/worker/controls/pick?kind=fork&session=session", "First question", ""},
+		{"/worker/worker/controls?tab=sessions&session=session&project=pj", `name="project" value="pj"`, ""},
+		{"/worker/worker/controls/pick?kind=fork&session=session&project=pj", "First question", ""},
+		{"/worker/worker/controls/pick?kind=fork&session=session&project=pj", `&amp;project=pj`, ""},
 		{"/worker/worker/commands", "skill:review", `"help"`},
 		{"/worker/worker/last-reply", "Last reply", ""},
 	} {
@@ -610,6 +622,20 @@ func TestHTTPToCoordinator(t *testing.T) {
 	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"new"}})
 	if w.Header().Get("HX-Redirect") != "/worker/worker" {
 		t.Fatalf("new session should reload the conversation: %v %s", w.Header(), w.Body.String())
+	}
+	if raw := string(<-commands); !strings.Contains(raw, `"type":"new_session"`) {
+		t.Fatalf("unexpected new-session command: %s", raw)
+	}
+	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"new"}, "project": {"pj"}})
+	if w.Header().Get("HX-Redirect") != "/worker/worker?project=pj" {
+		t.Fatalf("new session should keep the project scope: %q %s", w.Header().Get("HX-Redirect"), w.Body.String())
+	}
+	if raw := string(<-commands); !strings.Contains(raw, `"type":"new_session"`) {
+		t.Fatalf("unexpected new-session command: %s", raw)
+	}
+	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"new"}, "project": {"gone"}})
+	if w.Header().Get("HX-Redirect") != "/worker/worker" {
+		t.Fatalf("an unknown project shouldn't scope the redirect: %q", w.Header().Get("HX-Redirect"))
 	}
 	if raw := string(<-commands); !strings.Contains(raw, `"type":"new_session"`) {
 		t.Fatalf("unexpected new-session command: %s", raw)
@@ -731,6 +757,14 @@ func TestHTTPToCoordinator(t *testing.T) {
 		}
 		if w.Header().Get("HX-Redirect") != want {
 			t.Fatalf("%s: %s", op, w.Body.String())
+		}
+		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"worker"}, "project": {"pj"}})
+		want = "/projects/pj"
+		if op == "restart" {
+			want = "/worker/restarted?project=pj"
+		}
+		if w.Header().Get("HX-Redirect") != want {
+			t.Fatalf("%s from a project should keep its scope: %q %s", op, w.Header().Get("HX-Redirect"), w.Body.String())
 		}
 	}
 }
