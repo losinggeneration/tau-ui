@@ -383,8 +383,11 @@ func TestHTTPToCoordinator(t *testing.T) {
 			previousIndex = index
 		}
 	}
-	if strings.Contains(inbox, `/worker/exited`) {
+	if strings.Contains(inbox, `href="/worker/exited`) {
 		t.Fatal("exited worker shouldn't link to an unavailable conversation")
+	}
+	if !strings.Contains(inbox, `hx-post="/worker/exited/lifecycle"`) || !strings.Contains(inbox, `data-busy-label="Resuming…"`) {
+		t.Fatal("exited worker should offer Resume on its card")
 	}
 	if strings.Contains(inbox, `data-instance-group="waiting"`) || strings.Contains(inbox, `data-instance-group="disconnected"`) {
 		t.Fatal("empty groups should be hidden")
@@ -767,6 +770,22 @@ func TestHTTPToCoordinator(t *testing.T) {
 			t.Fatalf("%s from a project should keep its scope: %q %s", op, w.Header().Get("HX-Redirect"), w.Body.String())
 		}
 	}
+	w = request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}})
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "/worker/resumed" || w.Header().Get("HX-Trigger-After-Settle") != "" {
+		t.Fatalf("resume should open the instance it started: %s", w.Body.String())
+	}
+	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}, "active": {"exited"}}); w.Header().Get("HX-Redirect") != "/worker/resumed" {
+		t.Fatalf("resume from its own page should open the new instance: %s", w.Body.String())
+	}
+	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}, "project": {"pj"}}); w.Header().Get("HX-Redirect") != "/worker/resumed?project=pj" {
+		t.Fatalf("resume from a project should keep its scope: %s", w.Body.String())
+	}
+	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"stale"}}); w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "switched sessions") {
+		t.Fatalf("resume refused a stale session: %s", w.Body.String())
+	}
+	if w := request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"session"}}); w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "already running") {
+		t.Fatalf("resume refused a running instance: %s", w.Body.String())
+	}
 }
 
 // testPNG is a 1x1 PNG.
@@ -794,6 +813,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 		return
 	}
 	inst := coord.Instance{ID: "worker", CWD: "/home/test/project", SessionID: "session", PendingInputs: 1}
+	exitedInst := coord.Instance{ID: "exited", LinkState: coord.LinkExited, CWD: "/test/Exited project", SessionID: "exited-session", LastActivity: time.Unix(50, 0)}
 	stopped := false
 	for {
 		f, err := link.Read()
@@ -808,7 +828,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 					inst,
 					testLimited,
 					{ID: "busy", State: coord.StateWorking, LastActivity: time.Unix(40, 0)},
-					{ID: "exited", LinkState: coord.LinkExited, CWD: "/test/Exited project", LastActivity: time.Unix(50, 0)},
+					exitedInst,
 					{ID: "ready-old", State: coord.StateAwaitingUser, LastActivity: time.Unix(20, 0)},
 					{ID: "ready-new", State: coord.StateAwaitingUser, LastActivity: time.Unix(30, 0)},
 				}
@@ -828,6 +848,10 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				}
 				commands <- cwd
 				reply.Instance = &coord.Instance{ID: "started", CWD: f.CWD}
+				break
+			}
+			if f.SessionID == exitedInst.SessionID && f.CWD == exitedInst.CWD {
+				reply.Instance = &coord.Instance{ID: "resumed", CWD: f.CWD, SessionID: f.SessionID}
 				break
 			}
 			if !stopped || f.SessionID != inst.SessionID || f.CWD != inst.CWD {
@@ -944,6 +968,39 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 		if err := link.Send(reply); err != nil {
 			t.Error(err)
 			return
+		}
+	}
+}
+
+func TestDoneInstanceCard(t *testing.T) {
+	done := summary(coord.Instance{ID: "exited", CWD: "/test/Done project", SessionID: "s", LinkState: coord.LinkExited})
+	render := func(card instance) string {
+		var out strings.Builder
+		if err := pages.ExecuteTemplate(&out, "instance-card", card); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	card := done
+	card.Restart = true
+	got := render(card)
+	for _, want := range []string{`name="op" value="resume"`, `name="session" value="s"`, `data-busy-label="Resuming…"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Done card is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, `href="/worker/exited"`) {
+		t.Errorf("Done card links to its conversation:\n%s", got)
+	}
+	for _, test := range []struct {
+		name string
+		card instance
+	}{
+		{"daemon can't launch saved sessions", done},
+		{"no saved session", func() instance { c := done; c.SessionID = ""; return c }()},
+	} {
+		if got := render(test.card); strings.Contains(got, "resume") {
+			t.Errorf("%s: Done card offers Resume:\n%s", test.name, got)
 		}
 	}
 }

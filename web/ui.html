@@ -299,6 +299,14 @@
   <div class="instance-card">
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
+    {{if and .SessionID .Restart}}
+    <form class="instance-actions" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disabled-elt="find button">
+      <input type="hidden" name="session" value="{{.SessionID}}">
+      <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
+      <input type="hidden" name="op" value="resume">
+      <button class="quiet" type="submit" aria-label="Resume {{.DisplayName}} on its saved session" data-busy-label="Resuming…">Resume</button>
+    </form>
+    {{end}}
     {{else}}
     <a href="/worker/{{.ID}}{{if .Project}}?project={{.Project}}{{end}}" class="instance" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</a>
     {{end}}

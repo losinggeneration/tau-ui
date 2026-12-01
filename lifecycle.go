@@ -36,8 +36,8 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	op, session := r.PostForm.Get("op"), r.PostForm.Get("session")
-	if (op != "stop" && op != "restart") || session == "" {
-		result(w, "", errors.New("Choose stop or restart for a connected session."))
+	if (op != "stop" && op != "restart" && op != "resume") || session == "" {
+		result(w, "", errors.New("Choose stop, restart, or resume and the session to act on."))
 		return
 	}
 	id := r.PathValue("id")
@@ -47,34 +47,53 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 	var next *coord.Instance
 	err := a.rpc(detached, lifecycleTimeout, func(ctx context.Context, c *client.CoordinatedClient) error {
 		target, err := lifecycleTarget(ctx, c, id, session)
+		if op == "resume" {
+			// Resume targets a Done instance, the opposite of stop and restart.
+			target, err = resumableTarget(ctx, c, id, session)
+		}
 		if err != nil {
 			return err
 		}
 		if op == "stop" {
 			return stopWorker(ctx, c, target)
 		}
-		next, err = restartWorker(ctx, c, target)
+		if op == "restart" {
+			next, err = restartWorker(ctx, c, target)
+			return err
+		}
+		next, err = resumeWorker(ctx, c, target)
 		return err
 	})
 	if err != nil {
 		result(w, "", err)
 		return
 	}
-	if r.PostForm.Get("active") == id {
+	p, scoped := a.projects.get(r.PostForm.Get("project"))
+	// opened is where a restarted or resumed instance opens: its own
+	// conversation, keeping the project scope of the card that started it.
+	opened := ""
+	if next != nil {
+		opened = "/worker/" + url.PathEscape(next.ID)
+		if scoped {
+			opened += "?project=" + url.QueryEscape(p.ID)
+		}
+	}
+	switch {
+	case op == "resume":
+		// Resuming is about the instance it starts, so open that one, not
+		// the conversation the card was clicked from.
+		w.Header().Set("HX-Redirect", opened)
+	case r.PostForm.Get("active") == id:
 		// A card in a project's list keeps the sidebar on that project.
-		p, scoped := a.projects.get(r.PostForm.Get("project"))
 		location := "/"
 		if scoped {
 			location = "/projects/" + url.PathEscape(p.ID)
 		}
 		if op == "restart" {
-			location = "/worker/" + url.PathEscape(next.ID)
-			if scoped {
-				location += "?project=" + url.QueryEscape(p.ID)
-			}
+			location = opened
 		}
 		w.Header().Set("HX-Redirect", location)
-	} else {
+	default:
 		// Keep the current conversation (and its unsent attachments) in place.
 		w.Header().Set("HX-Trigger-After-Settle", "instanceListRefresh")
 	}
@@ -132,6 +151,48 @@ func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coor
 	}
 	if err != nil {
 		return nil, fmt.Errorf("The worker stopped, but Tau couldn't resume session %s: %v. Its work is saved; resume it from the Tau TUI.", target.SessionID, err)
+	}
+	return inst, nil
+}
+
+// resumableTarget checks that id is a Done instance still running the
+// session its card offered, so resume starts what the list shows.
+func resumableTarget(ctx context.Context, c *client.CoordinatedClient, id, session string) (coord.Instance, error) {
+	items, err := c.ListInstances(ctx)
+	if err != nil {
+		return coord.Instance{}, err
+	}
+	i := slices.IndexFunc(items, func(inst coord.Instance) bool { return inst.ID == id })
+	if i < 0 {
+		return coord.Instance{}, errors.New("This instance left Tau's list, so its session can't be resumed from here. Nothing was started.")
+	}
+	if items[i].LinkState != coord.LinkExited {
+		return coord.Instance{}, errors.New("This instance is already running. Nothing was started.")
+	}
+	if items[i].SessionID != session {
+		return coord.Instance{}, errors.New("This instance switched sessions. Reload the list and resume the session it shows now.")
+	}
+	return items[i], nil
+}
+
+// resumeWorker starts a worker for a Done instance's saved session, in the
+// directory the instance ran in. The Done card stays listed, the way a
+// restart leaves its instance behind, and the session continues in the new
+// worker.
+func resumeWorker(ctx context.Context, c *client.CoordinatedClient, target coord.Instance) (*coord.Instance, error) {
+	if !restartSupported(c) {
+		return nil, errors.New("This Tau daemon can't launch saved sessions. Restart the daemon with the current Tau version. Nothing was started.")
+	}
+	if target.SessionID == "" || !filepath.IsAbs(target.CWD) {
+		return nil, errors.New("This instance has no saved session to resume.")
+	}
+	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name)
+	if errors.Is(err, client.ErrOutcomeUnknown) {
+		// Don't wrap: result would replace this with the generic notice.
+		return nil, fmt.Errorf("Tau may or may not have resumed session %s. Check the instance list before trying again.", target.SessionID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("Tau couldn't resume session %s: %v. Its work is saved; resume it from the Tau TUI.", target.SessionID, err)
 	}
 	return inst, nil
 }
