@@ -290,6 +290,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/", "Needs input"},
 		{"/", `<link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">`},
 		{"/", `hx-get="/project-dirs"`},
+		// The list morphs: cards keep their identity and hold still mid-request.
+		{"/", `hx-swap="innerMorph"`},
+		{"/", `.instance-card:has(.htmx-request)`},
+		{"/instances", `class="instance-card" id="card-worker"`},
 		{"/project-dirs", `hx-get="/project-dirs?dir=` + url.QueryEscape(projectName) + `"`},
 		{"/project-dirs?dir=" + url.QueryEscape(projectName), `data-project-path="` + project + `"`},
 		{"/project-dirs?dir=" + url.QueryEscape(projectName), "Up one folder"},
@@ -374,8 +378,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 	previousIndex := -1
 	for _, marker := range []string{`data-instance-group="attention"`, `href="/worker/limited"`,
 		`data-instance-group="input"`, `href="/worker/ready-new"`, `href="/worker/ready-old"`, `href="/worker/worker"`,
-		`<details class="instance-group" data-instance-group="working" open>`, `href="/worker/busy"`,
-		`<details class="instance-group" data-instance-group="done">`, `Exited project`,
+		`<details class="instance-group" id="group-working" data-instance-group="working" open>`, `href="/worker/busy"`,
+		`<details class="instance-group" id="group-done" data-instance-group="done">`, `Exited project`,
 	} {
 		if index := strings.Index(inbox, marker); index <= previousIndex {
 			t.Fatalf("inbox missing or out of order at %q: %s", marker, inbox)

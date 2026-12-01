@@ -581,8 +581,8 @@ function restoreInstanceGroups() {
   }
 }
 
-// A sidebar view swap replaces the list node, so the toggle listener and the
-// swap guards rebind to the fresh one.
+// A sidebar view swap replaces the list node, so the toggle listener rebinds
+// and the handlers below see the fresh one.
 function bindInstanceList() {
   instances = document.querySelector("#instance-list");
   instances?.addEventListener("toggle", event => {
@@ -599,29 +599,17 @@ function bindInstanceList() {
 }
 bindInstanceList();
 
-function instanceCardFocused() {
-  return instances?.contains(document.activeElement) && !!document.activeElement.closest(".instance-card");
-}
-
-// Show progress on the instance card itself; the list doesn't refresh under it.
+// Show progress on the instance card itself. The list morphs into place, so
+// focus and open groups survive a refresh, and the page's htmx config holds a
+// card still while its own request runs (morphSkip).
 // Each request maps to its card's button, because htmx also reports the end
 // of a request that never started, such as a declined confirmation.
 const lifecycleRequests = new Map();
-let listRequest = null;
-let listStale = false;
 // The compact form is replaced by its own response, so its request, not the
 // form, says when compacting is over.
 let compacting = null;
 
-// The list's sync drops a refresh while one is loading, and its swap waits for
-// card actions, so hold the refresh until both are done.
-function refreshStaleList() {
-  if (!listStale || listRequest || lifecycleRequests.size) return;
-  listStale = false;
-  htmx.trigger(document.body, "instanceListRefresh");
-}
-
-// A native prompt survives the list refresh that would replace an inline field.
+// Card rename asks with a native prompt, which needs no room in the card.
 // The new name goes into the request, and the form keeps the saved one.
 document.addEventListener("htmx:config:request", event => {
   const { sourceElement: form, request } = event.detail.ctx;
@@ -646,23 +634,22 @@ document.addEventListener("htmx:before:request", event => {
   button.textContent = button.dataset.busyLabel;
 });
 document.addEventListener("htmx:finally:request", event => {
-  const button = lifecycleRequests.get(event.detail.ctx);
-  if (!lifecycleRequests.delete(event.detail.ctx)) return;
+  const ctx = event.detail.ctx;
+  const button = lifecycleRequests.get(ctx);
+  if (!lifecycleRequests.delete(ctx)) return;
   if (button.dataset.label) button.textContent = button.dataset.label;
-  listStale = true;
-  refreshStaleList();
+  // The card sat out any refresh during its request, so catch it up, unless
+  // the reply already asked for that.
+  if (!ctx.response?.headers.get("HX-Trigger")?.includes("instanceListRefresh")) {
+    htmx.trigger(document.body, "instanceListRefresh");
+  }
 });
 
 document.addEventListener("htmx:before:request", event => {
   const ctx = event.detail.ctx;
   const source = ctx.sourceElement;
-  if (source && (source === feed || source === instances)) {
-    const refreshing = ctx.sourceEvent?.type === "instanceListRefresh";
-    if (!refreshing && (document.hidden || (source === instances && (lifecycleRequests.size || instanceCardFocused())))) {
-      event.preventDefault();
-    }
-    if (source === instances && !event.defaultPrevented) listRequest = ctx;
-  }
+  // A hidden page doesn't fetch. It catches up when it's shown again.
+  if (source && (source === feed || source === instances) && document.hidden) event.preventDefault();
   if (source?.matches?.(".compact-form form") && !event.defaultPrevented) {
     source.querySelector("button").textContent = "Compacting…";
     setProgress("compact", "Compacting…");
@@ -715,10 +702,6 @@ document.addEventListener("htmx:after:request", event => {
 // Every request ends here, whether it worked, failed, or never started.
 document.addEventListener("htmx:finally:request", event => {
   const ctx = event.detail.ctx;
-  if (ctx === listRequest) {
-    listRequest = null;
-    refreshStaleList();
-  }
   if (ctx === compacting) {
     compacting = null;
     const button = document.querySelector(".compact-form form button");
@@ -735,15 +718,7 @@ document.addEventListener("htmx:before:swap", event => {
   const target = swapTarget(event);
   if (!target) return;
   const ctx = event.detail.ctx;
-  if (target === instances) {
-    const response = ctx.text.trim();
-    const refreshing = ctx.sourceEvent?.type === "instanceListRefresh";
-    if (lifecycleRequests.size || (!refreshing && (instanceCardFocused() || instances.lastResponse === response))) {
-      event.preventDefault();
-    } else {
-      instances.lastResponse = response;
-    }
-  } else if (target === feed) {
+  if (target === feed) {
     const incoming = ctx.text.trim();
     if (feed.lastResponse === incoming) {
       event.preventDefault();
@@ -807,7 +782,9 @@ document.addEventListener("htmx:after:swap", event => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && feed) htmx.trigger(document.body, "conversationRefresh");
+  if (document.hidden) return;
+  htmx.trigger(document.body, "instanceListRefresh");
+  htmx.trigger(document.body, "conversationRefresh");
 });
 
 // ---------- Session controls ----------

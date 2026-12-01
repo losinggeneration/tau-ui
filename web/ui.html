@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"4xx","5xx"]}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"4xx","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
@@ -159,12 +159,12 @@
   {{if .NoneRunning}}<div class="instance-lane"><p class="hint">No running instances. Start one in a project directory.</p></div>{{end}}
   {{range .Groups}}
   {{if .Collapsible}}
-  <details class="instance-group" data-instance-group="{{.Key}}"{{if .Open}} open{{end}}>
+  <details class="instance-group" id="group-{{.Key}}" data-instance-group="{{.Key}}"{{if .Open}} open{{end}}>
     <summary id="instances-{{.Key}}">{{.Title}} <span class="instance-count">{{len .Items}}</span></summary>
     <div class="instance-lane">{{range .Items}}{{template "instance-card" .}}{{end}}</div>
   </details>
   {{else}}
-  <section class="instance-group" data-instance-group="{{.Key}}" aria-labelledby="instances-{{.Key}}">
+  <section class="instance-group" id="group-{{.Key}}" data-instance-group="{{.Key}}" aria-labelledby="instances-{{.Key}}">
     <h2 class="instance-group-title" id="instances-{{.Key}}">{{.Title}} <span class="instance-count">{{len .Items}}</span></h2>
     <div class="instance-lane">{{range .Items}}{{template "instance-card" .}}{{end}}</div>
   </section>
@@ -188,7 +188,7 @@
     {{if .Project}}<a class="sidebar-project" href="/projects/{{.Project.ID}}" title="{{.Project.Path}}">{{.Project.Name}}</a>{{end}}
   </div>
   <div id="lifecycle-notice" class="notice" role="status"></div>
-  <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:document" hx-sync="this:abort" hx-config="timeout:10s">
+  <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
     {{if and .Projects (not .Project)}}{{template "projects" .Projects}}{{else}}{{template "instances" .Registry}}{{end}}
   </div>
   {{if .Project}}
@@ -274,7 +274,7 @@
 {{define "projects"}}
 {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
 {{range .Groups}}
-<a class="option project-row" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
+<a class="option project-row" id="project-{{.Project.ID}}" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
   <span class="row-title">{{.Project.Name}}</span>
   <span class="instance-count">{{len .Items}}</span>
   <span class="chevron" aria-hidden="true"></span>
@@ -283,7 +283,7 @@
 <p class="hint">No projects yet. Add one below.</p>
 {{end}}
 {{if .Other}}
-<details class="instance-group">
+<details class="instance-group" id="group-other">
   <summary>Other folders <span class="instance-count">{{len .Other}}</span></summary>
   <div class="instance-lane">{{range .Other}}{{template "instance-card" .}}{{end}}</div>
 </details>
@@ -299,7 +299,7 @@
 {{end}}
 
 {{define "instance-card"}}
-  <div class="instance-card">
+  <div class="instance-card" id="card-{{.ID}}">
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
     {{if and .SessionID .Restart}}

@@ -45,11 +45,11 @@ function harness(promptReply) {
     const elt = { closest: selector => selector === ".instance-card form" ? form : selector === ".instance-card" ? form : null, matches: () => false };
     return { button, detail: { ctx: { sourceElement: elt } } };
   };
-  const list = type => ({ ctx: { sourceElement: instances, target: instances, sourceEvent: { type }, text: "<div></div>" } });
-  return { fire, card, list, notice, refreshes };
+  const list = () => ({ ctx: { sourceElement: instances, target: instances } });
+  return { document, fire, card, list, notice, refreshes };
 }
 
-test("each card shows its own progress and the list refreshes after the last one", () => {
+test("each card shows its own progress and refreshes the list when it finishes", () => {
   const { fire, card, refreshes } = harness();
   const first = card();
   const second = card();
@@ -61,48 +61,43 @@ test("each card shows its own progress and the list refreshes after the last one
   fire("htmx:finally:request", first.detail);
   assert.equal(first.button.textContent, "Restart");
   assert.equal(second.button.textContent, "Restarting…");
-  assert.equal(refreshes.length, 0);
+  assert.deepEqual(refreshes, ["instanceListRefresh"]);
 
   fire("htmx:finally:request", second.detail);
-  assert.deepEqual(refreshes, ["instanceListRefresh"]);
+  assert.equal(second.button.textContent, "Restart");
+  assert.deepEqual(refreshes, ["instanceListRefresh", "instanceListRefresh"]);
 });
 
-test("a list response can't replace cards while another restart is running", () => {
-  const { fire, card, list } = harness();
-  const first = card();
-  const second = card();
-  fire("htmx:before:request", first.detail);
-  fire("htmx:before:request", second.detail);
-  fire("htmx:finally:request", first.detail);
-
-  const response = list("instanceListRefresh");
-  assert.equal(fire("htmx:before:swap", response).defaultPrevented, true);
+test("a card whose reply already refreshed the list doesn't ask again", () => {
+  const { fire, card, refreshes } = harness();
+  const restart = card();
+  restart.detail.ctx.response = { headers: { get: name => name === "HX-Trigger" ? "conversationRefresh, instanceListRefresh" : null } };
+  fire("htmx:before:request", restart.detail);
+  fire("htmx:finally:request", restart.detail);
+  assert.equal(restart.button.textContent, "Restart");
+  assert.deepEqual(refreshes, []);
 });
 
 test("a request reported finished twice doesn't end another card's request", () => {
-  const { fire, card, list } = harness();
+  const { fire, card, refreshes } = harness();
   const first = card();
   const second = card();
   fire("htmx:before:request", first.detail);
   fire("htmx:before:request", second.detail);
   fire("htmx:finally:request", first.detail);
   fire("htmx:finally:request", first.detail);
-
-  const response = list("every");
-  assert.equal(fire("htmx:before:swap", response).defaultPrevented, true);
+  assert.equal(second.button.textContent, "Restarting…");
+  assert.deepEqual(refreshes, ["instanceListRefresh"]);
 });
 
-test("a restart finishing during a list load refreshes again afterward", () => {
-  const { fire, card, list, refreshes } = harness();
-  const restart = card();
-  fire("htmx:before:request", restart.detail);
-  const loading = list("instanceListRefresh");
-  fire("htmx:before:request", loading);
-  fire("htmx:finally:request", restart.detail);
-  assert.equal(refreshes.length, 0);
-
-  fire("htmx:finally:request", loading);
-  assert.deepEqual(refreshes, ["instanceListRefresh"]);
+test("a hidden page doesn't fetch the list, and catches up when it's shown", () => {
+  const { document, fire, list, refreshes } = harness();
+  document.hidden = true;
+  assert.equal(fire("htmx:before:request", list()).defaultPrevented, true);
+  document.hidden = false;
+  assert.equal(fire("htmx:before:request", list()).defaultPrevented, false);
+  fire("visibilitychange");
+  assert.deepEqual(refreshes, ["instanceListRefresh", "conversationRefresh"]);
 });
 
 test("a new click keeps errors from restarts in the same batch", () => {
