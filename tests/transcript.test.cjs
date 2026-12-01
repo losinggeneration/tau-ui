@@ -39,14 +39,14 @@ test("a result-only refresh keeps the live command header and its position", () 
         "#feed": feed,
         "#scroll-feed": { addEventListener() {}, querySelectorAll: selector => selector === "[data-entry]" ? rows.slice() : [], getBoundingClientRect: () => ({ top: 0 }) },
       })[selector] ?? null,
-      body: { addEventListener: (event, handler) => handlers[event] = handler },
-      addEventListener() {},
+      body: { addEventListener() {} },
+      addEventListener: (event, handler) => handlers[event] = handler,
     },
     location: { pathname: "/worker/w" },
     EventSource: class { addEventListener() {} close() {} },
   };
   runInNewContext(script, context);
-  handlers["htmx:beforeSwap"]({ detail: { target: feed, shouldSwap: true, serverResponse: "new result" } });
+  handlers["htmx:before:swap"]({ detail: { ctx: { target: feed, text: "new result" } }, preventDefault() {} });
   rows = [intro, result, after];
   const seen = runInNewContext("reconcileRows()", context);
   assert.deepEqual(rows, [intro, call, after]);
@@ -74,8 +74,8 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
       activeElement: active,
       querySelector: selector => ({ "#feed": feed, "#scroll-feed": viewport })[selector] ?? null,
       querySelectorAll: () => [],
-      body: { addEventListener: (name, handler) => (handlers[name] ??= []).push(handler) },
-      addEventListener() {},
+      body: { addEventListener() {} },
+      addEventListener: (name, handler) => (handlers[name] ??= []).push(handler),
     },
     location: { pathname: "/worker/w" },
     EventSource: class { addEventListener() {} close() {} },
@@ -86,10 +86,10 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
   runInNewContext("syncQueue = () => {}", context);
   let response = 0;
   const poll = (growth = 200) => {
-    const detail = { target: feed, shouldSwap: true, serverResponse: `update ${++response}` };
-    handlers["htmx:beforeSwap"].forEach(handler => handler({ detail }));
+    const detail = { ctx: { target: feed, text: `update ${++response}` } };
+    handlers["htmx:before:swap"].forEach(handler => handler({ detail, preventDefault() {} }));
     viewport.scrollHeight += growth;
-    handlers["htmx:afterSwap"].forEach(handler => handler({ detail }));
+    handlers["htmx:after:swap"].forEach(handler => handler({ detail }));
     listeners.scroll();
   };
   const scrollTo = distance => {

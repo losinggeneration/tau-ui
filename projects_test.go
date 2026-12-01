@@ -390,7 +390,7 @@ func TestProjectForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := post(url.Values{"name": {"Alpha"}, "path": {alpha}})
-	if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("HX-Trigger-After-Settle") != "instanceListRefresh" {
+	if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("HX-Trigger") != "instanceListRefresh" {
 		t.Fatalf("add project: %d %s", w.Code, w.Body.String())
 	}
 	raw, err := os.ReadFile(filepath.Join(state, "tau-ui", "projects.json"))

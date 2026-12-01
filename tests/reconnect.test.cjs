@@ -80,7 +80,7 @@ function harness() {
   };
   const body = {addEventListener(name, handler) { (handlers[name] ??= []).push(handler); }};
   const document = {
-    body, hidden: false, activeElement: body, addEventListener() {},
+    body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => makeRow(),
     querySelector: selector => nodes[selector] ?? null,
     querySelectorAll: () => [],
@@ -99,12 +99,12 @@ function harness() {
     sessionStorage: {getItem: () => null, setItem() {}},
   });
   const fail = headers => {
-    const detail = {elt: feed, xhr: {getResponseHeader: name => headers[name] ?? null}};
-    for (const handler of handlers["htmx:responseError"]) handler({detail});
+    const detail = {ctx: {sourceElement: feed, response: {headers: {get: name => headers[name] ?? null}}}};
+    for (const handler of handlers["htmx:response:error"]) handler({detail});
   };
-  const swap = () => {
-    const detail = {target: feed};
-    for (const handler of handlers["htmx:afterSwap"]) handler({detail});
+  const swap = how => {
+    const detail = {ctx: {target: feed, swap: how}};
+    for (const handler of handlers["htmx:after:swap"]) handler({detail});
   };
   const text = () => rows.map(row => row.textContent).join(" | ");
   return {calls, fail, swap, text, time, live, rows};
@@ -174,6 +174,15 @@ test("the banner announces the problem once, without the countdown", () => {
   const {fail, live} = harness();
   fail({});
   assert.equal(live.textContent, "Connection lost. Reconnecting…");
+});
+
+test("the swap events htmx runs for a failed response leave the banner up", () => {
+  const {calls, fail, swap, text, time} = harness();
+  fail({});
+  swap("none");
+  assert.match(text(), /^Connection lost\. Reconnecting… Next attempt in 1s\.$/);
+  time.advance(2000);
+  assert.deepEqual(calls, ["conversationRefresh"]);
 });
 
 test("a recovered feed clears the banner and stops the retries", () => {

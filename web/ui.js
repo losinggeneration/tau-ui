@@ -125,7 +125,6 @@ function syncComposer() {
   if (!session.value && state?.session) {
     session.value = state.session;
     feed.setAttribute("hx-get", `${location.pathname}/feed?session=${encodeURIComponent(state.session)}`);
-    htmx.process(feed);
   }
   if (!draftKey && session.value) {
     draftKey = `tau-draft:${session.value}`;
@@ -188,7 +187,7 @@ queueItems?.addEventListener("click", event => {
     queueRequest("resume", {session}, "#notice");
   }
 });
-document.body.addEventListener("queueEditOpen", () => {
+document.addEventListener("queueEditOpen", () => {
   queueSaved = false;
   queueEditor.showModal();
   queueEditor.querySelector("textarea:not([readonly])")?.focus();
@@ -206,9 +205,10 @@ queueEditor?.addEventListener("close", () => {
   const session = form.elements.session.value;
   const queue = new FormData(form).getAll("resume");
   form.remove();
-  if (queue.length) queueRequest("resume", {session, queue}, "#notice");
+  // htmx sends one value per name, so the queues travel as a list.
+  if (queue.length) queueRequest("resume", {session, queue: queue.join(",")}, "#notice");
 });
-document.body.addEventListener("queueEditSaved", () => {
+document.addEventListener("queueEditSaved", () => {
   queueSaved = true;
   queueEditor.close();
   queuePanel.querySelector("summary").focus({preventScroll: true});
@@ -373,7 +373,6 @@ function followInstance(id) {
       }
     }
   }
-  htmx.process(document.body);
   listenForChanges();
   htmx.trigger(document.body, "instanceListRefresh");
   htmx.trigger(document.body, "conversationRefresh");
@@ -464,10 +463,12 @@ function sendAttempt() {
 }
 
 function requestError(event) {
-  const source = event.detail.elt;
+  const ctx = event.detail.ctx;
+  if (!ctx) return; // htmx also reports errors that aren't requests here.
+  const source = ctx.sourceElement;
   if (source && source === feed) {
-    const replacement = event.detail.xhr?.getResponseHeader?.("X-Tau-Replacement");
-    const state = event.detail.xhr?.getResponseHeader?.("X-Tau-Instance-State");
+    const replacement = ctx.response?.headers.get("X-Tau-Replacement");
+    const state = ctx.response?.headers.get("X-Tau-Instance-State");
     reconnecting = true;
     const reason = replacement ? "Instance restarted. Reconnecting…" :
       state === "restarting" ? "Instance restarting…" :
@@ -510,8 +511,19 @@ function requestError(event) {
   }
 }
 
-for (const name of ["responseError", "sendError", "timeout"]) {
-  document.body.addEventListener(`htmx:${name}`, requestError);
+// htmx fires its events on the requesting element, or on the document once
+// that element has left the page, so every htmx listener sits on the document.
+
+// An error status, then a request that failed outright or timed out.
+for (const name of ["htmx:response:error", "htmx:error"]) {
+  document.addEventListener(name, requestError);
+}
+
+// htmx runs its swap events even for a response it won't swap, such as an
+// error status. This is the target only when content really goes in.
+function swapTarget(event) {
+  const ctx = event.detail.ctx;
+  return ctx.swap === "none" ? null : ctx.target;
 }
 
 projectPicker?.addEventListener("click", event => {
@@ -526,20 +538,21 @@ projectPicker?.addEventListener("click", event => {
   if (pickerButton?.hasAttribute("data-browse-submit")) pickerButton.form.requestSubmit();
 });
 
-document.body.addEventListener("htmx:beforeRequest", event => {
-  if (!projectPicker || event.detail.target !== projectDirList || event.defaultPrevented) return;
-  if (event.detail.elt?.matches?.("[data-browse]")) {
-    pickerButton = event.detail.elt;
+document.addEventListener("htmx:before:request", event => {
+  const { sourceElement: source, target } = event.detail.ctx;
+  if (!projectPicker || target !== projectDirList || event.defaultPrevented) return;
+  if (source.matches("[data-browse]")) {
+    pickerButton = source;
     projectDirList.replaceChildren();
     pickerButton.focus();
     projectPicker.showModal();
   }
   projectDirNotice.classList.remove("error");
-  projectDirNotice.textContent = event.detail.elt.matches(".project-dir-search") ? "Searching folders…" : "Loading folders…";
+  projectDirNotice.textContent = source.matches(".project-dir-search") ? "Searching folders…" : "Loading folders…";
 });
 
-document.body.addEventListener("htmx:afterSwap", event => {
-  if (event.detail.target !== projectDirList || !projectPicker?.open) return;
+document.addEventListener("htmx:after:swap", event => {
+  if (swapTarget(event) !== projectDirList || !projectPicker?.open) return;
   projectDirNotice.textContent = "";
   projectPicker.scrollTop = 0;
   (projectDirList.querySelector("[data-project-search-status]") ??
@@ -548,9 +561,9 @@ document.body.addEventListener("htmx:afterSwap", event => {
 
 // A sidebar swap moves the address bar, so a refresh reopens the same view.
 // Conversations keep theirs: the canonical sidebar comes from the URL there.
-document.body.addEventListener("htmx:afterSwap", event => {
-  if (event.detail.target?.id !== "sidebar-view") return;
-  const target = event.detail.xhr?.getResponseHeader?.("X-Tau-Location");
+document.addEventListener("htmx:after:swap", event => {
+  if (swapTarget(event)?.id !== "sidebar-view") return;
+  const target = event.detail.ctx.response.headers.get("X-Tau-Location");
   if (target && !location.pathname.startsWith("/worker/")) history.replaceState(null, "", target);
   bindInstanceList();
 });
@@ -591,10 +604,14 @@ function instanceCardFocused() {
 }
 
 // Show progress on the instance card itself; the list doesn't refresh under it.
-// Tracked by request because htmx reports afterRequest twice for a removed element.
-const lifecycleRequests = new Set();
+// Each request maps to its card's button, because htmx also reports the end
+// of a request that never started, such as a declined confirmation.
+const lifecycleRequests = new Map();
 let listRequest = null;
 let listStale = false;
+// The compact form is replaced by its own response, so its request, not the
+// form, says when compacting is over.
+let compacting = null;
 
 // The list's sync drops a refresh while one is loading, and its swap waits for
 // card actions, so hold the refresh until both are done.
@@ -605,47 +622,51 @@ function refreshStaleList() {
 }
 
 // A native prompt survives the list refresh that would replace an inline field.
-document.body.addEventListener("htmx:confirm", event => {
-  const form = event.detail.elt;
-  if (!form?.matches?.("[data-rename]")) return;
-  const field = form.elements.value;
-  const name = prompt(`Rename ${form.dataset.rename}. Leave empty to clear its name.`, field.value);
-  if (name === null || name.trim() === field.value) {
+// The new name goes into the request, and the form keeps the saved one.
+document.addEventListener("htmx:config:request", event => {
+  const { sourceElement: form, request } = event.detail.ctx;
+  if (!form.matches?.("[data-rename]")) return;
+  const current = form.elements.value.value;
+  const name = prompt(`Rename ${form.dataset.rename}. Leave empty to clear its name.`, current);
+  if (name === null || name.trim() === current) {
     event.preventDefault();
     return;
   }
-  field.value = name;
+  request.body.set("value", name);
 });
 
-document.body.addEventListener("htmx:beforeRequest", event => {
-  const button = event.detail.elt?.closest?.(".instance-card form")?.querySelector("[data-busy-label]");
+document.addEventListener("htmx:before:request", event => {
+  const ctx = event.detail.ctx;
+  const button = ctx.sourceElement.closest?.(".instance-card form")?.querySelector("[data-busy-label]");
   if (!button || event.defaultPrevented) return;
   // Errors from a batch stay up until the next batch starts.
   if (!lifecycleRequests.size) document.querySelector("#lifecycle-notice").textContent = "";
-  lifecycleRequests.add(event.detail.xhr);
+  lifecycleRequests.set(ctx, button);
   button.dataset.label = button.textContent;
   button.textContent = button.dataset.busyLabel;
 });
-document.body.addEventListener("htmx:afterRequest", event => {
-  const button = event.detail.elt?.closest?.(".instance-card form")?.querySelector("[data-busy-label]");
-  if (!button || !lifecycleRequests.delete(event.detail.xhr)) return;
+document.addEventListener("htmx:finally:request", event => {
+  const button = lifecycleRequests.get(event.detail.ctx);
+  if (!lifecycleRequests.delete(event.detail.ctx)) return;
   if (button.dataset.label) button.textContent = button.dataset.label;
   listStale = true;
   refreshStaleList();
 });
 
-document.body.addEventListener("htmx:beforeRequest", event => {
-  const source = event.detail.elt;
+document.addEventListener("htmx:before:request", event => {
+  const ctx = event.detail.ctx;
+  const source = ctx.sourceElement;
   if (source && (source === feed || source === instances)) {
-    const refreshing = event.detail.requestConfig.triggeringEvent?.type === "instanceListRefresh";
+    const refreshing = ctx.sourceEvent?.type === "instanceListRefresh";
     if (!refreshing && (document.hidden || (source === instances && (lifecycleRequests.size || instanceCardFocused())))) {
       event.preventDefault();
     }
-    if (source === instances && !event.defaultPrevented) listRequest = event.detail.xhr;
+    if (source === instances && !event.defaultPrevented) listRequest = ctx;
   }
   if (source?.matches?.(".compact-form form") && !event.defaultPrevented) {
     source.querySelector("button").textContent = "Compacting…";
     setProgress("compact", "Compacting…");
+    compacting = ctx;
   }
   if (composer && source === composer) {
     if (!promptBox.value.trim() && !attachments.files.length) {
@@ -663,7 +684,7 @@ document.body.addEventListener("htmx:beforeRequest", event => {
   }
 });
 
-document.body.addEventListener("promptAccepted", () => {
+document.addEventListener("promptAccepted", () => {
   if (promptBox && promptBox.value === submittedText) {
     promptBox.value = "";
     saveDraft();
@@ -677,46 +698,55 @@ document.body.addEventListener("promptAccepted", () => {
   following = true;
 });
 
-document.body.addEventListener("htmx:afterRequest", event => {
-  const source = event.detail.elt;
-  if (source === instances && event.detail.xhr === listRequest) {
-    listRequest = null;
-    refreshStaleList();
-  }
-  if (source?.matches?.(".compact-form form")) {
-    source.querySelector("button").textContent = "Compact now";
-    setProgress("compact");
-  }
-  if (composer && source === composer) {
-    sending = false;
-    syncComposer();
-  }
-  if (event.detail.successful && source?.closest(".mutation") && !source.closest(".start-panel")) {
+// A response arrived. A request that failed outright never gets here.
+document.addEventListener("htmx:after:request", event => {
+  const { sourceElement: source, response } = event.detail.ctx;
+  if (response.status < 400 && source?.closest?.(".mutation") && !source.closest(".start-panel")) {
     htmx.trigger(document.body, "conversationRefresh");
   }
   // A redirected action (new, resume, fork) swaps the page for a fresh one,
   // which drops focus. Leave a marker so the next load puts it back.
-  if (event.detail.xhr?.getResponseHeader?.("HX-Redirect")) {
+  if (response.headers.get("HX-Redirect")) {
     try { sessionStorage.setItem("tau-ui:focus-prompt", "1"); }
     catch { /* The browser can disable storage. */ }
   }
 });
 
-document.body.addEventListener("htmx:beforeSwap", event => {
-  const target = event.detail.target;
+// Every request ends here, whether it worked, failed, or never started.
+document.addEventListener("htmx:finally:request", event => {
+  const ctx = event.detail.ctx;
+  if (ctx === listRequest) {
+    listRequest = null;
+    refreshStaleList();
+  }
+  if (ctx === compacting) {
+    compacting = null;
+    const button = document.querySelector(".compact-form form button");
+    if (button) button.textContent = "Compact now";
+    setProgress("compact");
+  }
+  if (composer && ctx.sourceElement === composer) {
+    sending = false;
+    syncComposer();
+  }
+});
+
+document.addEventListener("htmx:before:swap", event => {
+  const target = swapTarget(event);
+  if (!target) return;
+  const ctx = event.detail.ctx;
   if (target === instances) {
-    const response = event.detail.serverResponse.trim();
-    const refreshing = event.detail.requestConfig.triggeringEvent?.type === "instanceListRefresh";
+    const response = ctx.text.trim();
+    const refreshing = ctx.sourceEvent?.type === "instanceListRefresh";
     if (lifecycleRequests.size || (!refreshing && (instanceCardFocused() || instances.lastResponse === response))) {
-      event.detail.shouldSwap = false;
-    } else if (event.detail.shouldSwap) {
+      event.preventDefault();
+    } else {
       instances.lastResponse = response;
     }
   } else if (target === feed) {
-    if (!event.detail.shouldSwap) return;
-    const incoming = event.detail.serverResponse.trim();
+    const incoming = ctx.text.trim();
     if (feed.lastResponse === incoming) {
-      event.detail.shouldSwap = false;
+      event.preventDefault();
       return;
     }
     const top = viewport.getBoundingClientRect().top;
@@ -730,21 +760,23 @@ document.body.addEventListener("htmx:beforeSwap", event => {
     trackScroll(); // A scroll whose event hasn't fired yet still counts.
     swappingFeed = true;
     feed.lastResponse = incoming;
-  } else if (target?.matches("[data-full]") && event.detail.shouldSwap) {
-    const response = new DOMParser().parseFromString(event.detail.serverResponse, "text/html");
+  } else if (target.matches?.("[data-full]")) {
+    const response = new DOMParser().parseFromString(ctx.text, "text/html");
     const problem = response.body.firstElementChild;
     if (problem?.hasAttribute("data-content-error")) {
-      event.detail.shouldSwap = false;
+      event.preventDefault();
       target.querySelector(".full-notice").textContent = problem.textContent;
     }
-  } else if (target?.matches(".history-control")) {
+  } else if (target.matches?.(".history-control")) {
     oldHeight = viewport.scrollHeight;
   }
 });
 
-document.body.addEventListener("htmx:afterSwap", event => {
-  if (instances && event.detail.target === instances) restoreInstanceGroups();
-  else if (event.detail.target === feed) {
+document.addEventListener("htmx:after:swap", event => {
+  const target = swapTarget(event);
+  if (!target) return;
+  if (target === instances) restoreInstanceGroups();
+  else if (target === feed) {
     // Restore before the browser paints, so reopeners never flash closed.
     const rows = reconcileRows();
     for (const key of openExecutions) {
@@ -766,12 +798,8 @@ document.body.addEventListener("htmx:afterSwap", event => {
     }
     lastScrollTop = viewport.scrollTop;
     swappingFeed = false;
-  }
-});
-
-document.body.addEventListener("htmx:afterSettle", event => {
-  if (event.detail.target?.matches?.("[data-full]")) stopFollowingIfExpanded();
-  else if (oldHeight !== undefined && event.detail.elt?.closest?.("#archive")) {
+  } else if (target.matches?.("[data-full]")) stopFollowingIfExpanded();
+  else if (oldHeight !== undefined && target.matches?.(".history-control")) {
     reconcileRows();
     viewport.scrollTop += viewport.scrollHeight - oldHeight;
     oldHeight = undefined;
@@ -938,15 +966,14 @@ async function copyLastReply(button) {
   setTimeout(() => { button.textContent = label; }, 2000);
 }
 
-document.body.addEventListener("htmx:afterSettle", event => {
+document.addEventListener("htmx:after:swap", event => {
   applyMeters();
-  if (event.detail.target === controlsBody) {
+  if (controlsBody && swapTarget(event) === controlsBody) {
     applyModelFilter();
     // Actions sit below the fold, and their result shows at the top.
     if (controlsBody.querySelector(":scope > .notice")) controlsBody.scrollTop = 0;
   }
 });
-document.body.addEventListener("htmx:oobAfterSwap", applyMeters);
 
 // ---------- Command menu ----------
 

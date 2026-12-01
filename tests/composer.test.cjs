@@ -57,8 +57,8 @@ function composerHarness(text, store = new Map(), search = "") {
   runInNewContext(script, {
     document: {
       querySelector: selector => nodes[selector] ?? null, querySelectorAll: () => [],
-      body: { addEventListener: (name, handler) => { (handlers[name] ??= []).push(handler); } },
-      addEventListener() {},
+      body: { addEventListener() {} },
+      addEventListener: (name, handler) => { (handlers[name] ??= []).push(handler); },
     },
     location: { pathname: "/worker/w", search },
     sessionStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
@@ -69,8 +69,8 @@ function composerHarness(text, store = new Map(), search = "") {
   });
   const send = () => {
     let prevented = false;
-    for (const handler of handlers["htmx:beforeRequest"]) {
-      handler({ detail: { elt: composer, target: notice, requestConfig: {} }, preventDefault: () => { prevented = true; }, get defaultPrevented() { return prevented; } });
+    for (const handler of handlers["htmx:before:request"]) {
+      handler({ detail: { ctx: { sourceElement: composer, target: notice } }, preventDefault: () => { prevented = true; }, get defaultPrevented() { return prevented; } });
     }
     return prevented;
   };
@@ -81,8 +81,8 @@ test("a redirected command leaves a marker, and the fresh page focuses the messa
   const store = new Map();
   // /new answers with an HX-Redirect, so the whole page is replaced and focus drops.
   const before = composerHarness("/new", store);
-  before.handlers["htmx:afterRequest"].forEach(handler => {
-    handler({ detail: { elt: null, xhr: { getResponseHeader: name => name === "HX-Redirect" ? "/worker/next" : null } } });
+  before.handlers["htmx:after:request"].forEach(handler => {
+    handler({ detail: { ctx: { sourceElement: null, response: { status: 200, headers: { get: name => name === "HX-Redirect" ? "/worker/next" : null } } } } });
   });
   assert.equal(store.get("tau-ui:focus-prompt"), "1");
   assert.equal(before.prompt.focuses, undefined);
@@ -151,6 +151,7 @@ test("a failed compact puts its instructions back", async () => {
 
 function toastHarness({ saved = null, narrow = false } = {}) {
   const timers = [];
+  const handlers = {};
   const element = (tag = "div") => {
     const el = {
       tag, children: [], dataset: {}, listeners: {}, textContent: "", hidden: false, open: false,
@@ -173,7 +174,8 @@ function toastHarness({ saved = null, narrow = false } = {}) {
   const context = runInNewContext(`${script}; ({ toast, setProgress })`, {
     document: {
       querySelector: selector => nodes[selector] ?? null, querySelectorAll: () => [],
-      createElement: element, body: { addEventListener() {} }, addEventListener() {},
+      createElement: element, body: { addEventListener() {} },
+      addEventListener: (name, handler) => { (handlers[name] ??= []).push(handler); },
     },
     localStorage: { getItem: () => saved, setItem() {} },
     location: { pathname: "/worker/w" },
@@ -182,8 +184,22 @@ function toastHarness({ saved = null, narrow = false } = {}) {
     MutationObserver: class { observe() {} },
     setTimeout: fn => timers.push(fn),
   });
-  return { ...context, timers, progress, list: nodes["#toast-list"].children, running: nodes["#progress-list"].children, label: nodes["#progress-label"] };
+  return { ...context, handlers, timers, progress, list: nodes["#toast-list"].children, running: nodes["#progress-list"].children, label: nodes["#progress-label"] };
 }
+
+test("compacting progress ends with its request, even once the form is gone", () => {
+  const h = toastHarness();
+  const button = { textContent: "Compact now" };
+  const form = { matches: selector => selector === ".compact-form form", querySelector: () => button, closest: () => null };
+  const ctx = { sourceElement: form };
+  h.handlers["htmx:before:request"].forEach(handler => handler({ detail: { ctx }, defaultPrevented: false }));
+  assert.equal(button.textContent, "Compacting…");
+  assert.deepEqual(h.running.map(item => item.dataset.key), ["compact"]);
+  // The response replaced the form, so htmx names the swap target from here on.
+  ctx.sourceElement = {};
+  h.handlers["htmx:finally:request"].forEach(handler => handler({ detail: { ctx } }));
+  assert.equal(h.running.length, 0);
+});
 
 test("errors stay until dismissed while other toasts expire", () => {
   const h = toastHarness();

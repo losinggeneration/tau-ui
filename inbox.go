@@ -190,7 +190,7 @@ func (a app) dismissLimit(w http.ResponseWriter, r *http.Request) {
 		result(w, "", err)
 		return
 	}
-	w.Header().Set("HX-Trigger-After-Settle", "instanceListRefresh")
+	w.Header().Set("HX-Trigger", "instanceListRefresh")
 	w.WriteHeader(http.StatusOK)
 }
 

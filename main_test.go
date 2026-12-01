@@ -367,7 +367,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if list := request(http.MethodGet, "/instances", true, "", nil).Body.String(); strings.Contains(list, `hx-confirm="Restart`) || !strings.Contains(list, `data-busy-label="Restarting…"`) {
 		t.Error("restart should run without a confirmation dialog and show progress on the card")
 	}
-	if list := request(http.MethodGet, "/instances", true, "", nil).Body.String(); strings.Contains(list, `hx-sync="#instance-list:drop"`) || !strings.Contains(list, `hx-sync="closest .instance-card:drop"`) || !strings.Contains(list, `hx-swap="beforeend"`) {
+	if list := request(http.MethodGet, "/instances", true, "", nil).Body.String(); strings.Contains(list, `"#instance-list:drop"`) || !strings.Contains(list, `hx-sync:inherited="closest .instance-card:drop"`) || !strings.Contains(list, `hx-swap:inherited="beforeend"`) {
 		t.Error("card actions should only block other actions on the same card and keep each other's errors")
 	}
 	inbox := request(http.MethodGet, "/instances?active=ready-new", true, "", nil).Body.String()
@@ -509,7 +509,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 			t.Errorf("edit-all dialog missing %q: %s", want, w.Body.String())
 		}
 	}
-	if w.Header().Get("HX-Trigger-After-Settle") != "queueEditOpen" {
+	if w.Header().Get("HX-Trigger") != "queueEditOpen" {
 		t.Error("pause should open the editor")
 	}
 
@@ -541,6 +541,11 @@ func TestHTTPToCoordinator(t *testing.T) {
 	setQueue(`"steering_paused":true,`)
 	queuePost("resume", url.Values{})
 	expectQueueCommands("resume_queue:steer")
+
+	// A closed dialog names its queues in one value. Steering still resumes first.
+	setQueue(bothPaused)
+	queuePost("resume", url.Values{"queue": {"follow_up,steer"}})
+	expectQueueCommands("resume_queue:steer", "resume_queue:follow_up")
 
 	// An older worker can still edit, with a warning that it can't pause.
 	setQueue("", `{"id":"old-worker","kind":"follow_up","editable":true,"text":"Old"}`)
@@ -750,7 +755,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 			t.Fatalf("%s accepted stale session: %s", op, w.Body.String())
 		}
 		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"another-worker"}})
-		if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "" || w.Header().Get("HX-Trigger-After-Settle") != "instanceListRefresh" {
+		if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "" || w.Header().Get("HX-Trigger") != "instanceListRefresh" {
 			t.Fatalf("%s should refresh the list without leaving the current conversation: %s", op, w.Body.String())
 		}
 		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"worker"}})
@@ -771,7 +776,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		}
 	}
 	w = request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}})
-	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "/worker/resumed" || w.Header().Get("HX-Trigger-After-Settle") != "" {
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "/worker/resumed" || w.Header().Get("HX-Trigger") != "" {
 		t.Fatalf("resume should open the instance it started: %s", w.Body.String())
 	}
 	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}, "active": {"exited"}}); w.Header().Get("HX-Redirect") != "/worker/resumed" {
@@ -1100,7 +1105,8 @@ func TestLinkify(t *testing.T) {
 }
 
 // The Interrupt button sits inside the multipart prompt form, but its handler
-// only reads urlencoded bodies, so it must opt out of the inherited encoding.
+// only reads urlencoded bodies. Its form attribute moves it to an empty form,
+// so it posts the included session alone, not the draft and attachments.
 func TestInterruptSendsURLEncodedSession(t *testing.T) {
 	page, err := os.ReadFile("web/ui.html")
 	if err != nil {
@@ -1111,9 +1117,12 @@ func TestInterruptSendsURLEncodedSession(t *testing.T) {
 		t.Fatal("no Interrupt button")
 	}
 	tag, _, _ := strings.Cut(rest, ">")
-	for _, want := range []string{`hx-encoding="unset"`, `hx-params="session"`, `hx-include="#prompt-form [name=session]"`} {
+	for _, want := range []string{`form="interrupt-form"`, `hx-include="#prompt-form [name=session]"`} {
 		if !strings.Contains(tag, want) {
 			t.Errorf("Interrupt button missing %s: %s", want, tag)
 		}
+	}
+	if !strings.Contains(string(page), `<form id="interrupt-form" hidden></form>`) {
+		t.Error("no empty form for the Interrupt button to belong to")
 	}
 }

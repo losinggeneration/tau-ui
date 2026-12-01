@@ -686,7 +686,7 @@ func (a app) pauseQueue(w http.ResponseWriter, r *http.Request) {
 		result(w, "", err)
 		return
 	}
-	w.Header().Set("HX-Trigger-After-Settle", "queueEditOpen")
+	w.Header().Set("HX-Trigger", "queueEditOpen")
 	render(w, "queue-editor", v)
 }
 
@@ -695,7 +695,9 @@ func (a app) resumeQueue(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	worker, session, queues := r.PathValue("id"), r.PostForm.Get("session"), r.PostForm["queue"]
+	worker, session := r.PathValue("id"), r.PostForm.Get("session")
+	// The page sends its queues as one comma-separated value.
+	queues := strings.FieldsFunc(strings.Join(r.PostForm["queue"], ","), func(c rune) bool { return c == ',' })
 	err := a.rpc(r, 20*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		if len(queues) == 0 {
 			q, err := queueState(ctx, c, worker, session)

@@ -38,7 +38,7 @@ function harness() {
     "#project-path": projectPath,
   };
   const document = {
-    body, hidden: false, activeElement: body, addEventListener() {},
+    body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => ({ className: "", textContent: "" }),
     querySelector: selector => stubs[selector] ?? null,
   };
@@ -62,7 +62,7 @@ function harness() {
     hasAttribute: name => name === "data-browse-submit" && dataset.submit === "1",
     form: { requestSubmit: () => submitted.push(dataset.browse) },
   });
-  const openPicker = button => fire("htmx:beforeRequest", { elt: button, target: dirList });
+  const openPicker = button => fire("htmx:before:request", { ctx: { sourceElement: button, target: dirList } });
   const pick = path => {
     for (const handler of pickerHandlers.click ?? []) {
       handler({ target: { closest: selector => selector === "[data-project-path]" ? { dataset: { projectPath: path } } : null } });

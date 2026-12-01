@@ -95,7 +95,7 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("HX-Redirect", location)
 	default:
 		// Keep the current conversation (and its unsent attachments) in place.
-		w.Header().Set("HX-Trigger-After-Settle", "instanceListRefresh")
+		w.Header().Set("HX-Trigger", "instanceListRefresh")
 	}
 	w.WriteHeader(http.StatusOK)
 }

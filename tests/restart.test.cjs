@@ -23,10 +23,10 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
   const body = { addEventListener(name, handler) { (handlers[name] ??= []).push(handler); } };
   const location = { pathname, search };
   const document = {
-    body, hidden: false, activeElement: body, addEventListener() {},
+    body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => ({ className: "", textContent: "" }),
     querySelector: selector => selector === "#feed" ? feed : null,
-    querySelectorAll: () => [feed, list, other],
+    querySelectorAll: selector => selector === "[data-used]" ? [] : [feed, list, other],
   };
   runInNewContext(script, {
     document, location,
@@ -34,13 +34,13 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
     setTimeout: () => 0, clearTimeout() {},
     setInterval: () => 0, clearInterval() {},
     history: { replaceState(_, __, url) { location.pathname = url; } },
-    htmx: { process: () => calls.push("process"), trigger: (_, name) => calls.push(name) },
+    htmx: { trigger: (_, name) => calls.push(name) },
     localStorage: { getItem: () => null, setItem() {} },
     sessionStorage: { getItem: () => null, setItem() {} },
   });
   const failFeed = headers => {
-    const detail = { elt: feed, xhr: { getResponseHeader: name => headers[name] ?? null } };
-    for (const handler of handlers["htmx:responseError"]) handler({ detail });
+    const detail = { ctx: { sourceElement: feed, response: { headers: { get: name => headers[name] ?? null } } } };
+    for (const handler of handlers["htmx:response:error"]) handler({ detail });
   };
   const fire = (name, detail) => {
     const event = { detail, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
@@ -58,7 +58,7 @@ test("a replacement moves the page in place", () => {
   assert.equal(list.attributes["hx-get"], "/instances?active=new");
   assert.equal(other.attributes["hx-post"], "/worker/older/lifecycle");
   assert.equal(feed.lastResponse, undefined);
-  assert.deepEqual(calls, ["process", "instanceListRefresh", "conversationRefresh"]);
+  assert.deepEqual(calls, ["instanceListRefresh", "conversationRefresh"]);
 });
 
 test("a restarting instance stays on the page until it's replaced", () => {
@@ -78,18 +78,18 @@ test("a replacement keeps the conversation inside its project", () => {
 
 test("a sidebar swap moves the address bar to the switched view", () => {
   const { fire, location } = harness("/");
-  fire("htmx:afterSwap", {
+  fire("htmx:after:swap", { ctx: {
     target: { id: "sidebar-view" },
-    xhr: { getResponseHeader: name => name === "X-Tau-Location" ? "/projects/p1" : null },
-  });
+    response: { headers: { get: name => name === "X-Tau-Location" ? "/projects/p1" : null } },
+  } });
   assert.equal(location.pathname, "/projects/p1");
 });
 
 test("a conversation keeps its URL when only its sidebar swaps", () => {
   const { fire, location } = harness();
-  fire("htmx:afterSwap", {
+  fire("htmx:after:swap", { ctx: {
     target: { id: "sidebar-view" },
-    xhr: { getResponseHeader: () => "/" },
-  });
+    response: { headers: { get: () => "/" } },
+  } });
   assert.equal(location.pathname, "/worker/old");
 });

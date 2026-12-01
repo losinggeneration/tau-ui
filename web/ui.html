@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyEnabled":false}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"4xx","5xx"]}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
@@ -18,7 +18,7 @@
   <div class="layout">
     <aside class="sidebar" aria-label="Sidebar">
       {{template "sidebar-body" .}}
-      <dialog id="project-picker" aria-labelledby="project-picker-title" hx-target="#project-dir-list" hx-sync="#project-dir-list:drop" hx-disabled-elt="#project-dir-list [data-project-path]">
+      <dialog id="project-picker" aria-labelledby="project-picker-title" hx-target:inherited="#project-dir-list" hx-sync:inherited="#project-dir-list:drop" hx-disable:inherited="#project-dir-list [data-project-path]">
         <header>
           <h2 id="project-picker-title">Project folder</h2>
           <form method="dialog"><button type="submit" class="quiet">Cancel</button></form>
@@ -42,7 +42,7 @@
           {{if and .Before .Session}}{{template "history" (historyLink .ID .Session .Before)}}{{end}}
             <div class="messages" id="recent"></div>
           </div>
-          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-trigger="every 30s, conversationRefresh from:body">
+          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-trigger="every 30s, conversationRefresh from:document" hx-config="timeout:10s">
             {{template "feed" .Feed}}
           </div>
         </div>
@@ -60,7 +60,7 @@
           <summary>Queued messages <span id="queue-count" class="badge">{{.Feed.Queue.Total}}</span> <span id="queue-paused" class="badge" {{if not .Feed.Queue.Paused}}hidden{{end}}>Paused</span></summary>
           <div id="queue-items">{{template "queue-items" .Feed.Queue}}</div>
         </details>
-        <form id="prompt-form" class="mutation" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="/worker/{{.ID}}/prompt" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disabled-elt="find .primary, find .follow, find .attachment-controls">
+        <form id="prompt-form" class="mutation" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="/worker/{{.ID}}/prompt" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .attachment-controls" hx-config="timeout:10m">
           <input type="hidden" name="session" value="{{.Session}}">
           <ul id="palette" class="command-palette" role="listbox" aria-label="Commands" hidden></ul>
           <label for="prompt" class="sr-only">Message Tau</label>
@@ -75,12 +75,15 @@
           </fieldset>
           <div class="composer-actions">
             <button type="button" class="quiet more-button" data-open="session" aria-label="Session controls" title="Session controls">⋯</button>
-            <button type="button" class="quiet mutation" hx-post="/worker/{{.ID}}/interrupt" hx-target="#notice" hx-include="#prompt-form [name=session]" hx-params="session" hx-encoding="unset" hx-disabled-elt="this" id="interrupt" disabled>Interrupt</button>
+            <button type="button" class="quiet mutation" hx-post="/worker/{{.ID}}/interrupt" hx-target="#notice" hx-include="#prompt-form [name=session]" hx-disable="this" id="interrupt" form="interrupt-form" disabled>Interrupt</button>
             <button type="submit" class="quiet follow" name="behavior" value="follow_up" disabled>Follow up</button>
             <button type="submit" id="send" class="primary" name="behavior" value="steer" aria-keyshortcuts="Control+Enter Meta+Enter" title="Send (Ctrl+Enter or Command+Enter)" disabled>Send <span aria-hidden="true">↑</span></button>
           </div>
         </form>
-        <div id="notice" hidden></div>
+        {{/* Interrupt belongs to this empty form, so it doesn't post the draft and attachments. */}}
+        <form id="interrupt-form" hidden></form>
+        {{/* Composer commands post from here. Compacting can take minutes. */}}
+        <div id="notice" hx-config="timeout:11m" hidden></div>
       </div>
       <dialog id="controls" class="controls-sheet" aria-labelledby="controls-title" data-base="/worker/{{.ID}}/controls?session={{.Session}}">
         <div class="sheet-grip" aria-hidden="true"></div>
@@ -185,14 +188,14 @@
     {{if .Project}}<a class="sidebar-project" href="/projects/{{.Project.ID}}" title="{{.Project.Path}}">{{.Project.Name}}</a>{{end}}
   </div>
   <div id="lifecycle-notice" class="notice" role="status"></div>
-  <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:body" hx-sync="this:abort">
+  <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:document" hx-sync="this:abort" hx-config="timeout:10s">
     {{if and .Projects (not .Project)}}{{template "projects" .Projects}}{{else}}{{template "instances" .Registry}}{{end}}
   </div>
   {{if .Project}}
   <details class="start-panel">
     <summary>Start an instance</summary>
     {{if and .Start .Start.Git .Start.Worktrees}}
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find button" class="mutation">
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find button" class="mutation">
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <label for="wt-select">Start instance in</label>
       <select id="wt-select" name="cwd">
@@ -204,7 +207,7 @@
       <div id="start-notice" class="notice" role="status"></div>
     </form>
     {{else}}
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find button" class="mutation">
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find button" class="mutation">
       <input type="hidden" name="cwd" value="{{.Project.Path}}">
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
@@ -216,7 +219,7 @@
       <button type="button" class="quiet" data-open-wt-dialog>Create worktree</button>
     </form>
     {{end}}
-    <form method="post" action="/projects/{{.Project.ID}}/remove" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disabled-elt="find button">
+    <form method="post" action="/projects/{{.Project.ID}}/remove" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disable="find button">
       <button type="submit" class="quiet">Remove project</button>
     </form>
   </details>
@@ -226,7 +229,7 @@
       <h2 id="wt-dialog-title">New worktree for {{.Project.Name}}</h2>
       <button type="button" class="quiet" data-close-wt-dialog>Cancel</button>
     </header>
-    <form method="post" action="/projects/{{.Project.ID}}/worktrees" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disabled-elt="find button" class="mutation">
+    <form method="post" action="/projects/{{.Project.ID}}/worktrees" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disable="find button" class="mutation">
       <label for="wt-name">Worktree name
         <input id="wt-name" name="name" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" required>
       </label>
@@ -243,12 +246,12 @@
   {{else if .Projects}}
   <details class="start-panel">
     <summary>Add a project</summary>
-    <form method="post" action="/projects" hx-post="/projects" hx-target="#add-project-notice" hx-disabled-elt="find #browse-project-path, find button[type=submit]" class="mutation">
+    <form method="post" action="/projects" hx-post="/projects" hx-target="#add-project-notice" hx-disable="find #browse-project-path, find button[type=submit]" class="mutation">
       <label for="project-name">Name</label>
       <input id="project-name" name="name" placeholder="Defaults to the folder's name" maxlength="64" autocomplete="off">
       <label for="project-path">Directory on the Tau host</label>
       <input id="project-path" name="path" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
-      <button id="browse-project-path" type="button" class="quiet" data-browse="#project-path" aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace" hx-disabled-elt="unset">Browse folders</button>
+      <button id="browse-project-path" type="button" class="quiet" data-browse="#project-path" aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace">Browse folders</button>
       <button type="submit" class="primary">Add project</button>
       <div id="add-project-notice" class="notice" role="status"></div>
     </form>
@@ -256,10 +259,10 @@
   {{else}}
   <details class="start-panel">
     <summary>Start an instance</summary>
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find #browse-project, find button[type=submit]" class="mutation">
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find #browse-project, find button[type=submit]" class="mutation">
       <label for="directory">Project directory on the Tau host</label>
       <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
-      <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace" hx-disabled-elt="unset">Browse folders</button>
+      <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace">Browse folders</button>
       <button type="submit" class="primary">Start instance</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
@@ -300,7 +303,7 @@
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
     {{if and .SessionID .Restart}}
-    <form class="instance-actions" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disabled-elt="find button">
+    <form class="instance-actions" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button">
       <input type="hidden" name="session" value="{{.SessionID}}">
       <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
       <input type="hidden" name="op" value="resume">
@@ -311,7 +314,7 @@
     <a href="/worker/{{.ID}}{{if .Project}}?project={{.Project}}{{end}}" class="instance" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</a>
     {{end}}
     {{if .Updatable}}
-    <form class="instance-update" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disabled-elt="find button" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Restart it anyway?"{{end}}>
+    <form class="instance-update" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Restart it anyway?"{{end}}>
       <input type="hidden" name="session" value="{{.SessionID}}">
       <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
       <input type="hidden" name="op" value="restart">
@@ -319,7 +322,7 @@
     </form>
     {{end}}
     {{if ne .Badge "offline"}}
-    <fieldset class="instance-actions" aria-label="Actions for {{.DisplayName}}" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disabled-elt="closest fieldset">
+    <fieldset class="instance-actions" aria-label="Actions for {{.DisplayName}}" hx-sync:inherited="closest .instance-card:drop" hx-target:inherited="#lifecycle-notice" hx-swap:inherited="beforeend" hx-disable:inherited="closest fieldset">
       <form method="post" hx-post="/worker/{{.ID}}/controls" data-rename="{{.DisplayName}}">
         <input type="hidden" name="action" value="instance_name">
         <input type="hidden" name="inline" value="card">
@@ -368,7 +371,7 @@
     {{$requestID := requestID $.Session .ID}}
     <article class="request" id="{{$requestID}}" hx-preserve>
       <h3>{{linkify .Title}}</h3>{{if .Message}}<p>{{linkify .Message}}</p>{{end}}
-      <form class="mutation" method="post" action="/worker/{{$.ID}}/answer" hx-post="/worker/{{$.ID}}/answer" hx-target="#notice" hx-disabled-elt="find fieldset">
+      <form class="mutation" method="post" action="/worker/{{$.ID}}/answer" hx-post="/worker/{{$.ID}}/answer" hx-target="#notice" hx-disable="find fieldset">
         <input type="hidden" name="request" value="{{.ID}}">
         <input type="hidden" name="method" value="{{.Method}}">
         <fieldset class="actions" aria-label="Answer request">
@@ -396,7 +399,7 @@
 {{end}}
 
 {{define "queue-editor"}}
-<form id="queue-edit-form" method="post" hx-post="/worker/{{.Worker}}/queue/edit" hx-target="#queue-editor-body" hx-disabled-elt="find fieldset" class="mutation">
+<form id="queue-edit-form" method="post" hx-post="/worker/{{.Worker}}/queue/edit" hx-target="#queue-editor-body" hx-disable="find fieldset" class="mutation">
   <h2 id="queue-editor-title">Edit queued {{if eq (len .Rows) 1}}message{{else}}messages{{end}}</h2>
   <p class="hint">{{if .CannotPause}}This worker can't pause its queue, so Tau may take a message while you edit. Rebuild Tau and replace the worker to enable pausing.{{else}}The queue is paused while you edit.{{end}}</p>
   <fieldset>
@@ -454,7 +457,7 @@
       <span class="execution-status" data-status="{{.Status}}">{{.Status}}</span>
     </summary>
     <div class="execution-body">
-      {{if .Narration}}<div class="rendered-markdown" hx-disable>{{markdown .Narration}}</div>{{end}}
+      {{if .Narration}}<div class="rendered-markdown" hx-ignore>{{markdown .Narration}}</div>{{end}}
       {{if and .Narration .Name}}<p class="eyebrow">{{.Name}}</p>{{end}}
       <div class="execution-input" {{if .InputFull}}data-full="{{.InputFull}}"{{end}}>
         {{template "execution-input" .}}
@@ -488,12 +491,12 @@
 {{end}}
 
 {{define "message-content"}}
-{{if .Text}}<div class="message-text rendered-markdown" hx-disable>{{markdown .Text}}</div>{{end}}
+{{if .Text}}<div class="message-text rendered-markdown" hx-ignore>{{markdown .Text}}</div>{{end}}
 {{range .Images}}<img class="message-image" id="{{requestID "image" .URL}}" hx-preserve src="{{.URL}}" alt="{{.Alt}}" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog">{{end}}
 {{end}}
 
 {{define "show-full"}}
-<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-disabled-elt="this" hx-sync="#feed:replace">Show full content</button>
+<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-disable="this" hx-sync="#feed:replace">Show full content</button>
 <span class="full-notice notice error" role="status"></span>
 {{end}}
 
@@ -508,7 +511,7 @@
 
 {{define "history"}}
 {{if .Before}}<div class="history-control">
-  <button type="button" class="button quiet" hx-get="/worker/{{.ID}}/history?session={{.Session}}&amp;before={{.Before}}" hx-target="closest .history-control" hx-swap="outerHTML" hx-disabled-elt="this">Load older messages</button>
+  <button type="button" class="button quiet" hx-get="/worker/{{.ID}}/history?session={{.Session}}&amp;before={{.Before}}" hx-target="closest .history-control" hx-swap="outerHTML" hx-disable="this">Load older messages</button>
   {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{end}}
 </div>{{end}}
 {{if .Messages}}<div class="messages">{{range .Messages}}{{template "message" .}}{{end}}</div>{{end}}
@@ -549,14 +552,14 @@
 {{end}}
 
 <h3 class="group-title">Instance name</h3>
-<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disabled-elt="find button">
+<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="instance_name">
   <input name="value" aria-label="Instance name" placeholder="Name this instance" value="{{.InstanceName}}" autocomplete="off">
   <button class="quiet">Save</button>
 </form>
 
 <h3 class="group-title">Session name</h3>
-<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disabled-elt="find button">
+<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="name">
   <input name="value" aria-label="Session name" placeholder="Name this session" value="{{.State.Name}}" autocomplete="off">
   <button class="quiet">Save</button>
@@ -582,7 +585,7 @@
 <h3 class="group-title">Actions</h3>
 <details class="compact-form">
   <summary class="button">Compact history</summary>
-  <form hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disabled-elt="find button">
+  <form hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button" hx-config="timeout:11m">
     {{template "control-hidden" .}}<input type="hidden" name="action" value="compact">
     <label for="compact-notes">Instructions for the summary (optional)</label>
     <textarea id="compact-notes" name="value" rows="2"></textarea>
@@ -612,7 +615,7 @@
 {{end}}
 
 {{define "control-button"}}
-<form hx-post="/worker/{{.View.ID}}/controls" hx-target="#controls-body" hx-disabled-elt="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
+<form hx-post="/worker/{{.View.ID}}/controls" hx-target="#controls-body" hx-disable="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
   {{template "control-hidden" .View}}<input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="value" value="{{.Value}}">
   <button class="{{.Class}}">{{.Label}}</button>
 </form>
