@@ -228,6 +228,9 @@ type pageView struct {
 	// is scoped to one project, including on its conversations.
 	Projects *projectsView
 	Project  *project
+	// Start is the project's start-panel worktree data; nil keeps the panel
+	// in its plain single-directory form.
+	Start *startPanelView
 }
 
 // DisplayName names the open conversation.
@@ -1044,11 +1047,21 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 }
 
 // startRedirect is where a started instance opens: its conversation, keeping
-// the project scope when the start came from a project's panel.
+// the project scope when the start came from a project's panel. A linked
+// worktree of the project's repository keeps the scope wherever it lives.
 func (a app) startRedirect(id, cwd, project string) string {
 	location := "/worker/" + url.PathEscape(id)
-	if p, ok := a.projects.get(project); ok && under(p.Path, cwd) {
-		location += "?project=" + url.QueryEscape(p.ID)
+	if p, ok := a.projects.get(project); ok {
+		dir := filepath.Clean(cwd)
+		inProject := under(p.Path, dir)
+		if !inProject {
+			if main, ok := linkedMainGitDir(dir); ok {
+				inProject = under(p.Path, main)
+			}
+		}
+		if inProject {
+			location += "?project=" + url.QueryEscape(p.ID)
+		}
 	}
 	return location
 }

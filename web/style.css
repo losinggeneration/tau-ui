@@ -663,7 +663,8 @@ a.instance .preview,
   padding: 0.25rem 0.9rem 0.9rem;
 }
 
-#project-picker {
+#project-picker,
+#wt-dialog {
   width: min(32rem, calc(100% - 2rem));
   max-height: 80dvh;
   padding: 1rem;
@@ -674,9 +675,11 @@ a.instance .preview,
   overscroll-behavior: contain;
 }
 
-#project-picker::backdrop { background: rgb(0 0 0 / 65%); }
+#project-picker::backdrop,
+#wt-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 
 #project-picker header,
+#wt-dialog header,
 .project-dir-actions {
   display: flex;
   flex-wrap: wrap;
@@ -685,7 +688,9 @@ a.instance .preview,
   gap: 0.5rem;
 }
 
-#project-picker h2 { margin: 0; font-size: 1.05rem; }
+#project-picker h2,
+#wt-dialog h2 { margin: 0; font-size: 1.05rem; }
+#wt-dialog form { display: flex; flex-direction: column; gap: 0.8rem; }
 .project-dir-path { margin: 0.75rem 0; overflow-wrap: anywhere; }
 .project-dir-actions:not(:empty) { margin-bottom: 0.75rem; }
 .project-dir-search { margin-bottom: 0.75rem; }

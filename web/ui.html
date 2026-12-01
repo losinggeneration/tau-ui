@@ -191,16 +191,55 @@
   {{if .Project}}
   <details class="start-panel">
     <summary>Start an instance</summary>
+    {{if and .Start .Start.Git .Start.Worktrees}}
+    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find button" class="mutation">
+      <input type="hidden" name="project" value="{{.Project.ID}}">
+      <label for="wt-select">Start instance in</label>
+      <select id="wt-select" name="cwd">
+        {{if .Start.HasMain}}<option value="{{.Project.Path}}" selected>Main worktree — {{.Project.Path}}</option>{{end}}
+        {{range .Start.Worktrees}}<option value="{{.Path}}">Worktree {{.Label}} — {{.Path}}</option>{{end}}
+        <option value="">New worktree…</option>
+      </select>
+      <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
+      <div id="start-notice" class="notice" role="status"></div>
+    </form>
+    {{else}}
     <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disabled-elt="find button" class="mutation">
       <input type="hidden" name="cwd" value="{{.Project.Path}}">
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
+    {{end}}
+    {{if and .Start .Start.Git}}
+    <form method="post" action="">
+      <button type="button" class="quiet" data-open-wt-dialog>Create worktree</button>
+    </form>
+    {{end}}
     <form method="post" action="/projects/{{.Project.ID}}/remove" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disabled-elt="find button">
       <button type="submit" class="quiet">Remove project</button>
     </form>
   </details>
+  {{if and .Start .Start.Git}}
+  <dialog id="wt-dialog" aria-labelledby="wt-dialog-title">
+    <header>
+      <h2 id="wt-dialog-title">New worktree for {{.Project.Name}}</h2>
+      <button type="button" class="quiet" data-close-wt-dialog>Cancel</button>
+    </header>
+    <form method="post" action="/projects/{{.Project.ID}}/worktrees" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disabled-elt="find button" class="mutation">
+      <label for="wt-name">Worktree name
+        <input id="wt-name" name="name" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" required>
+      </label>
+      <label for="wt-loc">Location
+        <input id="wt-loc" name="dir" value="{{.Start.Suggest}}" spellcheck="false" autocapitalize="off" autocomplete="off">
+      </label>
+      <div class="composer-actions">
+        <button type="submit" class="primary">Create worktree</button>
+      </div>
+      <div id="wt-notice" class="notice" role="status"></div>
+    </form>
+  </dialog>
+  {{end}}
   {{else if .Projects}}
   <details class="start-panel">
     <summary>Add a project</summary>

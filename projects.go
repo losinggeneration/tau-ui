@@ -11,7 +11,9 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +30,9 @@ type project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// WorktreeDir remembers where the newest worktree was created, so the
+	// create dialog suggests the same place again.
+	WorktreeDir string `json:"worktreeDir,omitempty"`
 }
 
 // projectStore keeps projects in memory and saves every change to one file,
@@ -152,6 +157,20 @@ func (s *projectStore) remove(id string) bool {
 	return true
 }
 
+// setWorktreeDir records where a project's newest worktree was created, so
+// the create dialog suggests it again next time.
+func (s *projectStore) setWorktreeDir(id, dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return
+	}
+	p.WorktreeDir = dir
+	s.projects[id] = p
+	s.save()
+}
+
 func (s *projectStore) get(id string) (project, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,7 +216,10 @@ type projectsView struct {
 }
 
 // projectGroups sorts cards under the project that holds their working
-// directory. Anything outside every project lands in other.
+// directory, first match wins exactly as before. Anything outside every
+// project lands in other — unless it's a linked worktree, which counts as
+// its repository's project wherever the worktree directory lives; when
+// projects nest, the deepest one holding the repository wins.
 //
 // Done instances stay out of both lists: the rows count running
 // instances, and the Done group in the Instances view keeps them.
@@ -214,6 +236,18 @@ func (a app) projectGroups(cards []instance, selected string) (groups []projectG
 		dir := filepath.Clean(card.CWD)
 		at := slices.IndexFunc(groups, func(g projectGroup) bool { return under(g.Project.Path, dir) })
 		if at < 0 {
+			if main, ok := linkedMainGitDir(dir); ok {
+				for i, g := range groups {
+					if !under(g.Project.Path, main) {
+						continue
+					}
+					if at < 0 || len(g.Project.Path) > len(groups[at].Project.Path) {
+						at = i
+					}
+				}
+			}
+		}
+		if at < 0 {
 			other = append(other, card)
 			continue
 		}
@@ -223,14 +257,20 @@ func (a app) projectGroups(cards []instance, selected string) (groups []projectG
 }
 
 // projectCards narrows cards to one project and stamps each with its id, so
-// the cards' links keep the project's sidebar.
+// the cards' links keep the project's sidebar. A linked worktree of the
+// project's repository belongs here wherever it lives on disk.
 func projectCards(cards []instance, p project) []instance {
 	var scoped []instance
 	for _, card := range cards {
-		if under(p.Path, filepath.Clean(card.CWD)) {
-			card.Project = p.ID
-			scoped = append(scoped, card)
+		dir := filepath.Clean(card.CWD)
+		if !under(p.Path, dir) {
+			main, ok := linkedMainGitDir(dir)
+			if !ok || !under(p.Path, main) {
+				continue
+			}
 		}
+		card.Project = p.ID
+		scoped = append(scoped, card)
 	}
 	return scoped
 }
@@ -254,6 +294,33 @@ func (a app) projectScope(ctx context.Context, c *client.CoordinatedClient, id, 
 	return p.ID
 }
 
+// startPanelView carries a project's worktree data into the start panel.
+type startPanelView struct {
+	Worktrees []worktree
+	// HasMain says the project directory itself is a working checkout worth
+	// offering as the first choice; a bare container has none.
+	HasMain bool
+	// Git marks a repository this panel can create worktrees in.
+	Git     bool
+	Suggest string // default parent directory for a new worktree
+}
+
+// startPanel describes the worktree side of a project's start panel. nil
+// keeps the panel in its plain single-directory form: the project isn't a
+// git repository. A project rooted at a linked worktree still gets the
+// panel's create action, just no worktree list of its own.
+func (a app) startPanel(p project) *startPanelView {
+	info, ok := repoAt(p.Path)
+	if !ok {
+		return nil
+	}
+	var wts []worktree
+	if !info.Linked {
+		wts = worktreesOf(info.GitDir)
+	}
+	return &startPanelView{Worktrees: wts, HasMain: !info.Bare, Git: true, Suggest: suggestWorktreeDir(p, wts, info)}
+}
+
 // sidebar renders the switchable part of the sidebar for htmx swaps: the
 // view selector, the instance or project list, and its panel. The location
 // header lets the page move the address bar, so a refresh reopens the view.
@@ -273,6 +340,7 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		v.Project = &p
+		v.Start = a.startPanel(p)
 		w.Header().Set("X-Tau-Location", "/projects/"+p.ID)
 	default:
 		w.Header().Set("X-Tau-Location", "/")
@@ -342,7 +410,7 @@ func (a app) showProject(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/projects", http.StatusFound)
 		return
 	}
-	v := pageView{Projects: &projectsView{}, Project: &p}
+	v := pageView{Projects: &projectsView{}, Project: &p, Start: a.startPanel(p)}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, "")
 		if err != nil {
@@ -406,5 +474,76 @@ func (a app) removeProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("HX-Redirect", "/projects")
+	w.WriteHeader(http.StatusOK)
+}
+
+// createWorktree adds a worktree to the project's repository and starts an
+// instance in it. The dialog only opens from "Start an instance", so
+// creation always ends with a running instance.
+func (a app) createWorktree(w http.ResponseWriter, r *http.Request) {
+	if !form(w, r) {
+		return
+	}
+	p, ok := a.projects.get(r.PathValue("id"))
+	if !ok {
+		result(w, "", errors.New("This project is already gone. Reload the page."))
+		return
+	}
+	info, isRepo := repoAt(p.Path)
+	if !isRepo {
+		result(w, "", fmt.Errorf("%s isn't a git repository on the Tau host.", p.Path))
+		return
+	}
+	name := strings.TrimSpace(r.PostForm.Get("name"))
+	dir := filepath.Clean(r.PostForm.Get("dir"))
+	if err := validWorktreeName(name); err != nil {
+		result(w, "", err)
+		return
+	}
+	if !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) {
+		result(w, "", errors.New("Enter an absolute directory on the Tau host."))
+		return
+	}
+	target := filepath.Join(dir, name)
+	if len(target) > maxProjectPath {
+		result(w, "", errors.New("That directory path is too long."))
+		return
+	}
+	if _, err := os.Lstat(target); err == nil {
+		result(w, "", fmt.Errorf("%s already exists on the Tau host.", target))
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		result(w, "", fmt.Errorf("Could not create the directory: %v", err))
+		return
+	}
+	// Git discovers the repository on its own; a bare container must be
+	// entered directly, since plain discovery skips .bare.
+	workDir := p.Path
+	if info.Bare {
+		workDir = info.GitDir
+	}
+	if out, err := exec.Command("git", "-C", workDir, "worktree", "add", target).CombinedOutput(); err != nil {
+		message := strings.TrimSpace(string(out))
+		if message == "" {
+			message = err.Error()
+		}
+		result(w, "", fmt.Errorf("Could not create the worktree: %s", message))
+		return
+	}
+	a.projects.setWorktreeDir(p.ID, dir)
+	var inst *coord.Instance
+	err := a.rpc(r, 22*time.Second, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
+		inst, err = c.StartInstance(ctx, target)
+		return err
+	})
+	if err != nil {
+		result(w, "", err)
+		return
+	}
+	// Creation always happens from a project's panel, so the new worktree's
+	// conversation opens with that project's sidebar regardless of where the
+	// worktree directory landed.
+	w.Header().Set("HX-Redirect", "/worker/"+url.PathEscape(inst.ID)+"?project="+url.QueryEscape(p.ID))
 	w.WriteHeader(http.StatusOK)
 }

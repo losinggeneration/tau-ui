@@ -1059,3 +1059,23 @@ if (promptBox) {
     }
   } catch { /* The browser can disable storage. */ }
 }
+
+// Worktree creation. The dialog and its panel live inside the swap targets,
+// so everything is delegated and elements are looked up at event time.
+document.body.addEventListener("click", event => {
+  if (event.target.closest?.("[data-open-wt-dialog]")) {
+    document.getElementById("wt-dialog")?.showModal();
+    return;
+  }
+  if (event.target.closest?.("[data-close-wt-dialog]")) {
+    document.getElementById("wt-dialog")?.close();
+  }
+});
+document.body.addEventListener("change", event => {
+  const select = event.target;
+  if (select?.id === "wt-select" && select.value === "") {
+    // "New worktree…" isn't a directory; put the choice back and open the dialog.
+    select.selectedIndex = 0;
+    document.getElementById("wt-dialog")?.showModal();
+  }
+});

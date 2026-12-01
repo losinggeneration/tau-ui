@@ -279,6 +279,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("GET /projects/{id}/list", a.projectList)
 	mux.HandleFunc("POST /projects", a.addProject)
 	mux.HandleFunc("POST /projects/{id}/remove", a.removeProject)
+	mux.HandleFunc("POST /projects/{id}/worktrees", a.createWorktree)
 	mux.HandleFunc("GET /app.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFileFS(w, r, web, "web/app.webmanifest")
