@@ -79,6 +79,8 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
     },
     location: { pathname: "/worker/w" },
     EventSource: class { addEventListener() {} close() {} },
+    setTimeout: () => 0, clearTimeout() {},
+    setInterval: () => 0, clearInterval() {},
   };
   runInNewContext(script, context);
   runInNewContext("syncQueue = () => {}", context);

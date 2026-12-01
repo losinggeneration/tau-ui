@@ -31,6 +31,8 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
   runInNewContext(script, {
     document, location,
     EventSource: class { addEventListener() {} close() {} },
+    setTimeout: () => 0, clearTimeout() {},
+    setInterval: () => 0, clearInterval() {},
     history: { replaceState(_, __, url) { location.pathname = url; } },
     htmx: { process: () => calls.push("process"), trigger: (_, name) => calls.push(name) },
     localStorage: { getItem: () => null, setItem() {} },

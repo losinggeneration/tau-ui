@@ -399,21 +399,90 @@ function listenForChanges() {
 }
 listenForChanges();
 
+// ---------- Reconnect ----------
+
+// A failed feed poll means the connection dropped. The page retries on its
+// own, backing off between attempts, and counts down to the next one so a
+// reader knows when to look again instead of watching a banner that never
+// changes.
+const retrySteps = [1, 2, 5, 10]; // seconds between attempts
+const retryBeat = 500; // ms between the countdown ending and the request
+let retryTimer = 0;
+let retryTick = 0;
+let retryStep = 0;
+let retryAt = 0;
+let retryReason = "";
+
+function stopRetrying() {
+  clearTimeout(retryTimer);
+  clearInterval(retryTick);
+  retryTimer = 0;
+  retryTick = 0;
+  retryStep = 0;
+}
+
+// The countdown rides along in the progress banner, so it updates the text
+// already on screen instead of adding another element.
+function showCountdown() {
+  const left = Math.max(0, Math.ceil((retryAt - Date.now()) / 1000));
+  setProgress("connection", `${retryReason} Next attempt in ${left}s.`);
+}
+
+function startRetrying(reason, wait) {
+  retryReason = reason;
+  const delay = wait ?? retrySteps[Math.min(retryStep, retrySteps.length - 1)] * 1000;
+  retryAt = Date.now() + delay;
+  clearTimeout(retryTimer);
+  // The poll is the retry, so ask for the conversation again right away.
+  retryTimer = setTimeout(beginAttempt, delay);
+  retryTimer.unref?.();
+  clearInterval(retryTick);
+  retryTick = setInterval(showCountdown, 500);
+  retryTick.unref?.();
+  showCountdown();
+}
+
+// The countdown ends, the banner says it is reconnecting, and the request
+// goes out a beat later. The pauses keep the banner from jumping straight
+// from the countdown to the attempt.
+function beginAttempt() {
+  retryTimer = setTimeout(sendAttempt, retryBeat);
+  retryTimer.unref?.();
+}
+
+function sendAttempt() {
+  clearInterval(retryTick);
+  retryTick = 0;
+  // A hidden page doesn't poll, so wait for the tab instead of burning a try.
+  if (document.hidden) return void startRetrying(retryReason, retrySteps[retryStep] * 1000);
+  setProgress("connection", "Reconnecting…");
+  retryTimer = setTimeout(() => {
+    retryStep = Math.min(retryStep + 1, retrySteps.length - 1);
+    htmx.trigger(document.body, "conversationRefresh");
+  }, retryBeat);
+  retryTimer.unref?.();
+}
+
 function requestError(event) {
   const source = event.detail.elt;
   if (source && source === feed) {
     const replacement = event.detail.xhr?.getResponseHeader?.("X-Tau-Replacement");
     const state = event.detail.xhr?.getResponseHeader?.("X-Tau-Instance-State");
     reconnecting = true;
-    setProgress("connection", replacement ? "Instance restarted. Reconnecting…" :
+    const reason = replacement ? "Instance restarted. Reconnecting…" :
       state === "restarting" ? "Instance restarting…" :
-      state === "exited" ? "Worker exited." : "Connection lost. Reconnecting…");
+      state === "exited" ? "Worker exited." : "Connection lost. Reconnecting…";
+    setProgress("connection", reason);
     // The next feed must swap even if unchanged, since that clears this state.
     delete feed.lastResponse;
     document.querySelector(".usage-wait")?.remove();
     showUsageWait();
     syncComposer();
     if (replacement) followInstance(replacement);
+    // A worker that exited stays gone. Anything else may come back, so keep
+    // trying and let the countdown say when.
+    if (state === "exited" && !replacement) stopRetrying();
+    else startRetrying(reason);
   } else if (source?.matches(".show-full")) {
     source.closest("[data-full]").querySelector(".full-notice").textContent = "Could not load the full content. Try again.";
   } else if (source?.id === "queue-edit-form") {
@@ -685,6 +754,7 @@ document.body.addEventListener("htmx:afterSwap", event => {
     if (focusedSummary) rows.get(focusedSummary)?.querySelector("summary")?.focus({preventScroll: true});
     reconnecting = false;
     setProgress("connection");
+    stopRetrying();
     syncQueue();
     syncComposer();
     showUsageWait();
