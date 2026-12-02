@@ -42,7 +42,7 @@
           {{if and .Before .Session}}{{template "history" (historyLink .ID .Session .Before)}}{{end}}
             <div class="messages" id="recent"></div>
           </div>
-          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-trigger="every 30s, conversationRefresh from:document" hx-config="timeout:10s">
+          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-trigger="every 30s, conversationRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
             {{template "feed" .Feed}}
           </div>
         </div>
@@ -369,7 +369,7 @@
   <section class="requests" aria-label="Input requests">
     {{range .Requests}}
     {{$requestID := requestID $.Session .ID}}
-    <article class="request" id="{{$requestID}}" hx-preserve>
+    <article class="request" id="{{$requestID}}" hx-morph-skip>
       <h3>{{linkify .Title}}</h3>{{if .Message}}<p>{{linkify .Message}}</p>{{end}}
       <form class="mutation" method="post" action="/worker/{{$.ID}}/answer" hx-post="/worker/{{$.ID}}/answer" hx-target="#notice" hx-disable="find fieldset">
         <input type="hidden" name="request" value="{{.ID}}">
@@ -449,7 +449,7 @@
 
 {{define "message"}}
 {{if .Run}}
-<article class="execution" data-entry="{{.ID}}" {{if .Live}}data-live{{end}} {{if .Run.ResultOnly}}data-result-only{{end}}>
+<article class="execution" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}} {{if .Run.ResultOnly}}data-result-only{{end}}>
   {{with .Run}}
   <details>
     <summary>
@@ -475,7 +475,7 @@
   {{end}}
 </article>
 {{else}}
-<article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}>
+<article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}>
   <div class="message-label">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else if eq .Role "error"}}Error{{else}}Session{{end}}{{if .Live}} · live{{end}}</div>
   <div class="message-content" {{if .Full}}data-full="{{.Full}}"{{end}}>
     {{if eq .Role "error"}}<div class="message-text">{{.Text}}</div>{{else}}{{template "message-content" .}}{{end}}
@@ -492,11 +492,11 @@
 
 {{define "message-content"}}
 {{if .Text}}<div class="message-text rendered-markdown" hx-ignore>{{markdown .Text}}</div>{{end}}
-{{range .Images}}<img class="message-image" id="{{requestID "image" .URL}}" hx-preserve src="{{.URL}}" alt="{{.Alt}}" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog">{{end}}
+{{range .Images}}<img class="message-image" id="{{requestID "image" .URL}}" src="{{.URL}}" alt="{{.Alt}}" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog">{{end}}
 {{end}}
 
 {{define "show-full"}}
-<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-disable="this" hx-sync="#feed:replace">Show full content</button>
+<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-swap="innerMorph" hx-disable="this" hx-sync="#feed:replace">Show full content</button>
 <span class="full-notice notice error" role="status"></span>
 {{end}}
 

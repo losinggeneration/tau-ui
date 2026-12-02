@@ -6,54 +6,123 @@ const { runInNewContext } = require("node:vm");
 
 const script = readFileSync(join(__dirname, "../web/ui.js"), "utf8");
 
-test("a result-only refresh keeps the live command header and its position", () => {
-  let rows;
+// A page of transcript rows: the archive, the feed, and a snapshot on its way in.
+function transcript({ archive = [], shown = [], incoming = [] }) {
+  const lists = { archive, shown, incoming };
+  const listOf = node => Object.values(lists).find(list => list.includes(node));
   function row(id, { live = false, resultOnly = false, command, status, output } = {}) {
     const attributes = new Set();
     if (live) attributes.add("data-live");
     if (resultOnly) attributes.add("data-result-only");
-    const parts = Object.fromEntries(Object.entries({ status, output }).map(([key, text]) => [`.execution-${key}`, { text }]));
+    const parts = { ".execution-status": { dataset: { status }, text: status }, ".execution-output": { text: output } };
     const node = {
-      dataset: { entry: id }, command,
-      matches: selector => selector === ".execution:not([data-result-only])" && id.startsWith("tool:") && !resultOnly,
+      id, command,
       hasAttribute: name => attributes.has(name),
       removeAttribute: name => attributes.delete(name),
-      querySelectorAll: () => [],
       querySelector: selector => ({ ...parts[selector], replaceWith: next => parts[selector] = next }),
-      replaceWith: next => rows.splice(rows.indexOf(node), 1, next),
-      remove: () => rows.splice(rows.indexOf(node), 1),
+      cloneNode: () => row(id, {
+        live: attributes.has("data-live"), resultOnly: attributes.has("data-result-only"), command,
+        status: parts[".execution-status"].text, output: parts[".execution-output"].text,
+      }),
+      replaceWith: next => listOf(node).splice(listOf(node).indexOf(node), 1, next),
+      remove: () => listOf(node).splice(listOf(node).indexOf(node), 1),
     };
     return node;
   }
-  const intro = row("entry:intro");
-  const call = row("tool:1", { live: true, command: "printf hello", status: "Running" });
-  const result = row("tool:1", { resultOnly: true, status: "Done", output: "hello" });
-  const after = row("entry:after");
-  rows = [intro, call];
+  for (const list of Object.values(lists)) list.splice(0, list.length, ...list.map(([id, options]) => row(id, options)));
   const handlers = {};
-  const feed = { querySelectorAll: selector => rows.filter(node => !selector.includes(":not") || !node.hasAttribute("data-live")) };
+  const processed = [];
+  const feed = {
+    querySelectorAll: selector => selector.startsWith("[data-entry]") ? shown.filter(node => !node.hasAttribute("data-live")) : [],
+  };
   const context = {
     document: {
-      activeElement: { matches: () => false, closest: () => null },
+      activeElement: {},
+      getElementById: id => [...archive, ...shown].find(node => node.id === id) ?? null,
       querySelector: selector => ({
         "#feed": feed,
-        "#scroll-feed": { addEventListener() {}, querySelectorAll: selector => selector === "[data-entry]" ? rows.slice() : [], getBoundingClientRect: () => ({ top: 0 }) },
+        "#scroll-feed": { addEventListener() {}, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: 0 }) },
+        "#archive": { contains: node => archive.includes(node) },
+        "#recent": {
+          contains: () => false,
+          append: (...rows) => { for (const node of rows) node.remove(); archive.push(...rows); },
+        },
       })[selector] ?? null,
       body: { addEventListener() {} },
       addEventListener: (event, handler) => handlers[event] = handler,
     },
     location: { pathname: "/worker/w" },
     EventSource: class { addEventListener() {} close() {} },
+    htmx: { process: node => processed.push(node) },
   };
   runInNewContext(script, context);
-  handlers["htmx:before:swap"]({ detail: { ctx: { target: feed, text: "new result" } }, preventDefault() {} });
-  rows = [intro, result, after];
-  const seen = runInNewContext("reconcileRows()", context);
-  assert.deepEqual(rows, [intro, call, after]);
-  assert.equal(seen.get("tool:1").command, "printf hello");
+  // htmx hands the parsed snapshot to this event before it morphs the feed.
+  const fragment = {
+    getElementById: id => incoming.find(node => node.id === id) ?? null,
+    querySelectorAll: () => incoming.slice(),
+    querySelector: () => null,
+  };
+  let polls = 0;
+  const swap = () => handlers["htmx:before:swap"]({
+    detail: { ctx: { target: feed, text: `window ${++polls}` }, tasks: [{ type: "main", fragment }] }, preventDefault() {},
+  });
+  return { archive, shown, incoming, processed, row, swap };
+}
+
+test("a result that arrives alone joins the live call, which keeps its header and place", () => {
+  const page = transcript({
+    shown: [["entry:intro"], ["tool:1", { live: true, command: "printf hello", status: "Running" }]],
+    incoming: [["entry:intro"], ["tool:1", { resultOnly: true, status: "Done", output: "hello" }], ["entry:after"]],
+  });
+  const [intro, , after] = page.incoming;
+  page.swap();
+  // The snapshot now carries the whole call, so the morph leaves its row whole.
+  const call = page.incoming[1];
+  assert.deepEqual(page.incoming, [intro, call, after]);
+  assert.equal(call.command, "printf hello");
   assert.equal(call.hasAttribute("data-live"), false);
+  assert.equal(call.hasAttribute("data-result-only"), false);
   assert.equal(call.querySelector(".execution-status").text, "Done");
   assert.equal(call.querySelector(".execution-output").text, "hello");
+  assert.equal(page.archive.length, 0);
+});
+
+test("a result that arrives alone joins a call already in the archive", () => {
+  const page = transcript({
+    archive: [["tool:1", { command: "printf hello", status: "Running" }]],
+    shown: [["entry:next"]],
+    incoming: [["tool:1", { resultOnly: true, status: "Done", output: "hello" }], ["entry:next"], ["entry:after"]],
+  });
+  const [call] = page.archive;
+  const [, next, after] = page.incoming;
+  page.swap();
+  assert.deepEqual(page.archive, [call]);
+  assert.deepEqual(page.incoming, [next, after]);
+  assert.equal(call.command, "printf hello");
+  assert.equal(call.querySelector(".execution-status").text, "Done");
+  assert.equal(call.querySelector(".execution-output").text, "hello");
+  assert.deepEqual(page.processed, [call]);
+  // The same lone result on the next poll changes nothing.
+  page.incoming.unshift(page.row("tool:1", { resultOnly: true, status: "Done", output: "hello" }));
+  page.swap();
+  assert.deepEqual(page.archive, [call]);
+  assert.deepEqual(page.incoming, [next, after]);
+  assert.deepEqual(page.processed, [call]);
+});
+
+test("rows that roll out of the feed move to the archive as the rows they are", () => {
+  const page = transcript({
+    shown: [["entry:1"], ["entry:2"]],
+    incoming: [["entry:2"], ["entry:3"]],
+  });
+  const [first, second] = page.shown;
+  const next = page.incoming.slice();
+  page.swap();
+  // The same nodes, so htmx never unwired them and nothing needs wiring again.
+  assert.deepEqual(page.archive, [first]);
+  assert.deepEqual(page.shown, [second]);
+  assert.deepEqual(page.incoming, next);
+  assert.deepEqual(page.processed, []);
 });
 
 test("the transcript follows from the bottom until scrolled up past 5% of its height", () => {
@@ -86,7 +155,7 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
   runInNewContext("syncQueue = () => {}", context);
   let response = 0;
   const poll = (growth = 200) => {
-    const detail = { ctx: { target: feed, text: `update ${++response}` } };
+    const detail = { ctx: { target: feed, text: `update ${++response}` }, tasks: [] };
     handlers["htmx:before:swap"].forEach(handler => handler({ detail, preventDefault() {} }));
     viewport.scrollHeight += growth;
     handlers["htmx:after:swap"].forEach(handler => handler({ detail }));
@@ -208,42 +277,4 @@ test("the image viewer opens, zooms only oversized images, and closes on the bac
   image.onload();
   click(image);
   assert.equal(classes.has("zoomed"), false, "an image that fits has nothing to zoom");
-});
-
-test("a row that rolls out of the feed has its Show full content button wired again", () => {
-  const button = {};
-  const row = (id, buttons = []) => ({
-    dataset: { entry: id }, matches: () => false, hasAttribute: () => false,
-    querySelectorAll: selector => selector === ".show-full" ? buttons : [],
-  });
-  const first = row("entry:1", [button]);
-  const second = row("entry:2");
-  const third = row("entry:3");
-  let rows = [first, second];
-  const archived = [];
-  const processed = [];
-  const handlers = {};
-  const feed = { querySelectorAll: () => rows };
-  const context = {
-    document: {
-      activeElement: { matches: () => false, closest: () => null },
-      querySelector: selector => ({
-        "#feed": feed,
-        "#scroll-feed": { addEventListener() {}, querySelectorAll: selector => selector === "[data-entry]" ? [...archived, ...rows] : [], getBoundingClientRect: () => ({ top: 0 }) },
-        "#recent": { append: (...kept) => archived.push(...kept) },
-      })[selector] ?? null,
-      body: { addEventListener() {} },
-      addEventListener: (event, handler) => handlers[event] = handler,
-    },
-    location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
-    htmx: { process: (elt, force) => processed.push([elt, force]) },
-  };
-  runInNewContext(script, context);
-  handlers["htmx:before:swap"]({ detail: { ctx: { target: feed, text: "the next window" } }, preventDefault() {} });
-  rows = [second, third];
-  runInNewContext("reconcileRows()", context);
-  assert.deepEqual(archived, [first]);
-  // htmx only wires the button again when it is forced to, one button at a time.
-  assert.deepEqual(processed, [[button, true]]);
 });

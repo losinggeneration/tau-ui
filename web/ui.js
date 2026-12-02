@@ -18,10 +18,7 @@ const projectDirNotice = document.querySelector("#project-dir-notice");
 let pickerButton;
 let submittedText;
 let submittedFiles;
-let openExecutions = new Set();
-let previousRows = [];
 let scrollAnchor;
-let focusedSummary;
 let reconnecting = false;
 let draftKey;
 let sending = false;
@@ -302,65 +299,67 @@ if (viewport) {
   if (globalThis.ResizeObserver) new ResizeObserver(keepPinned).observe(viewport);
 }
 
-// htmx unwires everything a swap removes. A row that goes back on the page
-// needs its "Show full content" buttons wired again, one by one: htmx no
-// longer counts them as its own, so it won't find them under the row.
-function rewire(row) {
-  for (const button of row.querySelectorAll(".show-full")) htmx.process(button, true);
+// Gives a call's row the status and output of a result that arrived alone.
+function adoptResult(call, result) {
+  for (const part of [".execution-status", ".execution-output"]) {
+    call.querySelector(part).replaceWith(result.querySelector(part));
+  }
+  call.removeAttribute("data-live");
 }
 
-function reconcileRows() {
-  const latest = new Map(Array.from(feed.querySelectorAll("[data-entry]"), row => [row.dataset.entry, row]));
-  const previousCalls = new Map(previousRows.filter(row => row.matches(".execution:not([data-result-only])"))
-    .map(row => [row.dataset.entry, row]));
-  // Restore loaded content after polling, but never replace a new result with old live output.
-  const expanded = new Map();
-  for (const row of previousRows) {
-    for (const part of row.querySelectorAll("[data-full]")) {
-      if (part.firstElementChild?.hasAttribute("data-expanded")) expanded.set(part.dataset.full, part);
-    }
-  }
-  const previousSaved = previousRows.filter(row => !row.hasAttribute("data-live"));
-  // Keep the prefix that rolled out of Tau's bounded snapshot when the pages overlap.
-  const overlap = previousSaved.findIndex(row => {
-    const incoming = latest.get(row.dataset.entry);
-    return incoming && (!incoming.hasAttribute("data-result-only") || row.hasAttribute("data-result-only"));
-  });
-  if (overlap > 0 || (overlap < 0 && previousSaved.some(row => latest.has(row.dataset.entry)))) {
-    // A result may still be in the window after its call rolls out.
-    const kept = previousSaved.slice(0, overlap < 0 ? previousSaved.length : overlap);
-    document.querySelector("#recent").append(...kept);
-    kept.forEach(rewire);
-  }
-  previousRows = [];
-  const seen = new Map();
-  for (const row of viewport.querySelectorAll("[data-entry]")) {
-    for (const part of row.querySelectorAll("[data-full]")) {
-      const loaded = expanded.get(part.dataset.full);
-      if (loaded && loaded !== part) part.replaceWith(loaded.cloneNode(true));
-    }
-    const key = row.dataset.entry;
-    const older = seen.get(key);
-    // If the snapshot gives us only a result, retain the call's header and arguments.
-    const call = row.hasAttribute("data-result-only") &&
-      (older && !older.hasAttribute("data-result-only") ? older : previousCalls.get(key));
-    if (call) {
-      call.querySelector(".execution-status").replaceWith(row.querySelector(".execution-status"));
-      call.querySelector(".execution-output").replaceWith(row.querySelector(".execution-output"));
-      call.removeAttribute("data-live");
-      if (call === older) row.remove();
-      else {
-        older?.remove();
-        row.replaceWith(call);
-        rewire(call);
+// Each entry shows once on the page. The feed's copy replaces an archived
+// one, except that a result arriving alone joins the call it belongs to, so
+// the call keeps its header and arguments.
+function settleRows(rows) {
+  const archive = document.querySelector("#archive");
+  const status = row => row.querySelector(".execution-status").dataset.status;
+  for (const row of rows.querySelectorAll("[data-entry]")) {
+    const shown = document.getElementById(row.id);
+    if (!shown || shown === row) continue;
+    const archived = archive.contains(shown);
+    if (!row.hasAttribute("data-result-only") || shown.hasAttribute("data-result-only")) {
+      if (archived) shown.remove();
+    } else if (archived) {
+      // A saved result never changes, so one that's already there stays put.
+      if (status(shown) !== status(row)) {
+        adoptResult(shown, row);
+        htmx.process(shown);
       }
-      seen.set(key, call);
+      row.remove();
     } else {
-      older?.remove();
-      seen.set(key, row);
+      // The morph is about to rewrite the call's row, so give it a copy to keep.
+      const call = shown.cloneNode(true);
+      adoptResult(call, row);
+      row.replaceWith(call);
     }
   }
-  return seen;
+}
+
+// Readies the page for a snapshot before htmx morphs it into the feed. The
+// morph keeps every row both sides have, with its focus and open details, and
+// removes the rest.
+function prepareFeed(incoming) {
+  const saved = [...feed.querySelectorAll("[data-entry]:not([data-live])")];
+  const next = row => incoming.getElementById(row.id);
+  // Tau's snapshot is a bounded window. Rows that rolled out of it move to
+  // the archive first, as the nodes they are, so nothing about them is lost.
+  const overlap = saved.findIndex(row => next(row) &&
+    (!next(row).hasAttribute("data-result-only") || row.hasAttribute("data-result-only")));
+  if (overlap > 0 || (overlap < 0 && saved.some(next))) {
+    const recent = document.querySelector("#recent");
+    const focused = document.activeElement;
+    // A result may still be in the window after its call rolls out.
+    recent.append(...saved.slice(0, overlap < 0 ? saved.length : overlap));
+    // Moving a row takes focus off it.
+    if (recent.contains(focused)) focused.focus({preventScroll: true});
+  }
+  // Content the reader loaded in full stays loaded while its part is the same one.
+  for (const full of feed.querySelectorAll("[data-expanded]")) {
+    const part = full.parentElement;
+    incoming.querySelector(`[data-full="${CSS.escape(part.dataset.full)}"]`)
+      ?.replaceChildren(...part.cloneNode(true).childNodes);
+  }
+  settleRows(incoming);
 }
 
 // Moves this page to a restarted instance without reloading, so the draft and
@@ -778,14 +777,12 @@ document.addEventListener("htmx:before:swap", event => {
     const top = viewport.getBoundingClientRect().top;
     const anchor = Array.from(viewport.querySelectorAll("[data-entry]:not([data-live])"))
       .find(row => row.getBoundingClientRect().bottom > top);
-    scrollAnchor = anchor && [anchor.dataset.entry, anchor.getBoundingClientRect().top - top];
-    const active = document.activeElement;
-    focusedSummary = active.matches(".execution summary") ? active.closest(".execution").dataset.entry : null;
-    openExecutions = new Set(Array.from(viewport.querySelectorAll(".execution details[open]"), detail => detail.parentElement.dataset.entry));
-    previousRows = Array.from(feed.querySelectorAll("[data-entry]"));
+    scrollAnchor = anchor && [anchor.id, anchor.getBoundingClientRect().top - top];
     trackScroll(); // A scroll whose event hasn't fired yet still counts.
     swappingFeed = true;
     feed.lastResponse = incoming;
+    const main = event.detail.tasks.find(task => task.type === "main");
+    if (main) prepareFeed(main.fragment);
   } else if (target.matches?.("[data-full]")) {
     const response = new DOMParser().parseFromString(ctx.text, "text/html");
     const problem = response.body.firstElementChild;
@@ -805,13 +802,6 @@ document.addEventListener("htmx:after:swap", event => {
     restoreInstanceGroups();
     listProblem();
   } else if (target === feed) {
-    // Restore before the browser paints, so reopeners never flash closed.
-    const rows = reconcileRows();
-    for (const key of openExecutions) {
-      const detail = rows.get(key)?.querySelector("details");
-      if (detail) detail.open = true;
-    }
-    if (focusedSummary) rows.get(focusedSummary)?.querySelector("summary")?.focus({preventScroll: true});
     reconnecting = false;
     setProgress("connection");
     stopRetrying();
@@ -821,14 +811,15 @@ document.addEventListener("htmx:after:swap", event => {
     if (following) bottom();
     else if (scrollAnchor) {
       const [key, offset] = scrollAnchor;
-      const row = rows.get(key);
+      const row = document.getElementById(key);
       if (row) viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset;
     }
     lastScrollTop = viewport.scrollTop;
     swappingFeed = false;
   } else if (target.matches?.("[data-full]")) stopFollowingIfExpanded();
   else if (oldHeight !== undefined && target.matches?.(".history-control")) {
-    reconcileRows();
+    // Older messages can bring the call for a result the feed shows alone.
+    settleRows(feed);
     viewport.scrollTop += viewport.scrollHeight - oldHeight;
     oldHeight = undefined;
   }
