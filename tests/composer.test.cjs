@@ -18,7 +18,6 @@ test("composer shortcut activates Send without changing plain Enter", () => {
       addEventListener() {},
     },
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
   });
   function press(overrides = {}) {
     let prevented = false;
@@ -63,7 +62,6 @@ function composerHarness(text, store = new Map(), search = "") {
     location: { pathname: "/worker/w", search },
     sessionStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
     localStorage: { getItem: () => null, setItem() {} },
-    EventSource: class { addEventListener() {} close() {} },
     htmx: { process() {}, trigger() {}, ajax: (method, url, options) => { posts.push({ method, url, ...options }); return Promise.resolve(); } },
     setTimeout, clearTimeout, setInterval, clearInterval,
   });
@@ -182,7 +180,6 @@ function toastHarness({ saved = null, narrow = false } = {}) {
     },
     localStorage: { getItem: () => saved, setItem() {} },
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
     matchMedia: () => ({ matches: narrow }),
     MutationObserver: class { observe() {} },
     setTimeout: fn => timers.push(fn),
@@ -274,7 +271,6 @@ test("typing @ offers the instance's files and applies the chosen one", async ()
     location: { pathname: "/worker/w" },
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     localStorage: { getItem: () => null, setItem() {} },
-    EventSource: class { addEventListener() {} close() {} },
     htmx: { process() {}, trigger() {} },
     fetch: async (url, options) => {
       requests.push({ url, headers: options.headers, body: String(options.body) });

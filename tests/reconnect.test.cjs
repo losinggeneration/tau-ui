@@ -92,7 +92,6 @@ function harness() {
     setTimeout: time.setTimeout, clearTimeout: time.clearTimeout,
     setInterval: time.setInterval, clearInterval: time.clearInterval,
     matchMedia: () => ({matches: false}),
-    EventSource: class { addEventListener() {} close() {} },
     htmx: {trigger: (_, name) => calls.push(name), process() {}},
     localStorage: {getItem: () => null, setItem() {}},
     sessionStorage: {getItem: () => null, setItem() {}},

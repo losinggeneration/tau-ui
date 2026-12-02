@@ -8,8 +8,10 @@ import (
 )
 
 const (
-	eventInstances    = "instances"
-	eventConversation = "conversation"
+	// Each stream event becomes the DOM event of the same name in the page,
+	// which is what the instance list and the conversation refetch on.
+	eventInstances    = "instanceListRefresh"
+	eventConversation = "conversationRefresh"
 
 	// eventGap bounds how often one page refetches. Streaming output sends an
 	// event per chunk, and each event only means "refetch".
@@ -86,12 +88,17 @@ func (a app) events(w http.ResponseWriter, r *http.Request) {
 	_ = rc.SetWriteDeadline(time.Time{})
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
+	worker := r.PathValue("id") // Empty for a page with no conversation open.
+	s := a.hub.subscribe(worker)
+	defer a.hub.unsubscribe(s)
+	send := func(name string) { _, _ = fmt.Fprintf(w, "event: %s\ndata:\n\n", name) }
+	// A page that has just connected, or reconnected, may have missed
+	// changes, so it starts by refetching.
+	send(eventInstances)
+	send(eventConversation)
 	if err := rc.Flush(); err != nil {
 		return
 	}
-	worker := r.URL.Query().Get("worker")
-	s := a.hub.subscribe(worker)
-	defer a.hub.unsubscribe(s)
 	// Tau only sends a worker's events to attached clients, so keep the
 	// restart watcher attached while this page is open.
 	view := func() {
@@ -111,7 +118,7 @@ func (a app) events(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprint(w, ": ping\n\n")
 		case <-s.wake:
 			for _, name := range s.take() {
-				_, _ = fmt.Fprintf(w, "event: %s\ndata:\n\n", name)
+				send(name)
 			}
 		}
 		if err := rc.Flush(); err != nil {

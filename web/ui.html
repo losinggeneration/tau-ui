@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","extensions":"sse","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/code.css">
   <script src="/htmx.min.js" defer></script>
+  <script src="/hx-sse.min.js" defer></script>
   <script src="/ui.js" defer></script>
 </head>
 <body class="{{if .ID}}page-conversation{{else}}page-instances{{end}}">
@@ -112,6 +113,8 @@
     </div></main>
     {{end}}
   </div>
+  {{/* The server says here when something changed. Each event is the DOM event a list refetches on. */}}
+  <div id="changes" hx-sse:connect="{{if .ID}}/worker/{{.ID}}/events{{else}}/events{{end}}" hidden></div>
 </body>
 </html>{{end}}
 

@@ -45,7 +45,6 @@ function harness() {
   runInNewContext(script, {
     document,
     location: { pathname: "/" },
-    EventSource: class { addEventListener() {} close() {} },
     htmx: { trigger() {}, process() {} },
     localStorage: { getItem: () => null, setItem() {} },
     sessionStorage: { getItem: () => null, setItem() {} },

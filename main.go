@@ -250,6 +250,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("GET /{$}", a.page)
 	mux.HandleFunc("GET /instances", a.instances)
 	mux.HandleFunc("GET /events", a.events)
+	mux.HandleFunc("GET /worker/{id}/events", a.events)
 	mux.HandleFunc("GET /worker/{id}", a.page)
 	mux.HandleFunc("GET /worker/{id}/feed", a.feed)
 	mux.HandleFunc("GET /worker/{id}/history", a.history)
@@ -284,7 +285,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFileFS(w, r, web, "web/app.webmanifest")
 	})
-	for _, asset := range []string{"htmx.min.js", "style.css", "ui.js", "icon-192.png", "icon-512.png"} {
+	for _, asset := range []string{"htmx.min.js", "hx-sse.min.js", "style.css", "ui.js", "icon-192.png", "icon-512.png"} {
 		mux.HandleFunc("GET /"+asset, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, web, "web/"+asset)
 		})

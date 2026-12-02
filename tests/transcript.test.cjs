@@ -52,7 +52,6 @@ function transcript({ archive = [], shown = [], incoming = [] }) {
       addEventListener: (event, handler) => handlers[event] = handler,
     },
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
     htmx: { process: node => processed.push(node) },
   };
   runInNewContext(script, context);
@@ -147,7 +146,6 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
       addEventListener: (name, handler) => (handlers[name] ??= []).push(handler),
     },
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
     setTimeout: () => 0, clearTimeout() {},
     setInterval: () => 0, clearInterval() {},
   };
@@ -211,7 +209,6 @@ test("a usage-limit wait counts down, then holds at retrying now", () => {
       addEventListener() {},
     },
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
   };
   runInNewContext(script, context);
   assert.equal(span.textContent, "retrying in 1h 1m 1s");
@@ -253,7 +250,6 @@ test("the image viewer opens, zooms only oversized images, and closes on the bac
     },
     window: { addEventListener() {} }, localStorage: { getItem: () => null, setItem() {} },
     location: { pathname: "/", search: "" }, requestAnimationFrame() {}, setTimeout() {}, setInterval() {},
-    EventSource: class { addEventListener() {} close() {} },
     addEventListener() {}, CSS: { escape: value => value },
   });
   const click = (target, clientX = 10, clientY = 10) => listeners.click.forEach(handler => handler({ target, clientX, clientY }));

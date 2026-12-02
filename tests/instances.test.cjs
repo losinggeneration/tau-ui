@@ -9,8 +9,17 @@ const script = readFileSync(join(__dirname, "../web/ui.js"), "utf8");
 function harness(promptReply) {
   const handlers = {};
   const refreshes = [];
-  const streams = [];
+  const swaps = [];
   const timers = [];
+  // The element htmx's SSE extension streams changes through.
+  const changes = {
+    id: "changes", matches: () => false, closest: () => null,
+    cloneNode: () => ({
+      url: "/events",
+      setAttribute(name, value) { if (name === "hx-sse:connect") this.url = value; },
+      get outerHTML() { return `<div id="changes" hx-sse:connect="${this.url}" hidden></div>`; },
+    }),
+  };
   // The sidebar's notice line, as the notes it holds.
   const notes = [];
   const notice = {
@@ -35,20 +44,13 @@ function harness(promptReply) {
     createElement: () => ({ className: "", textContent: "", dataset: {} }),
     querySelectorAll: () => [],
     querySelector: selector => selector === "#lifecycle-notice [data-list-problem]" ? listProblem() :
-      ({ "#instance-list": instances, "#lifecycle-notice": notice })[selector] ?? null,
+      ({ "#instance-list": instances, "#lifecycle-notice": notice, "#changes": changes })[selector] ?? null,
   };
-  class EventSource {
-    static CLOSED = 2;
-    constructor() { this.readyState = 0; this.listeners = {}; streams.push(this); }
-    addEventListener(name, handler) { this.listeners[name] = handler; }
-    close() { this.closed = true; }
-  }
   runInNewContext(script, {
     document,
     location: { pathname: "/worker/w" },
-    EventSource,
     setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout() {},
-    htmx: { trigger: (_, name) => refreshes.push(name) },
+    htmx: { trigger: (_, name) => refreshes.push(name), swap: ctx => swaps.push(ctx) },
     prompt: () => promptReply,
     localStorage: { getItem: () => null, setItem() {} },
     sessionStorage: { getItem: () => null, setItem() {} },
@@ -65,7 +67,7 @@ function harness(promptReply) {
     return { button, detail: { ctx: { sourceElement: elt } } };
   };
   const list = () => ({ ctx: { sourceElement: instances, target: instances } });
-  return { document, fire, card, list, notice, refreshes, streams, timers };
+  return { changes, document, fire, card, list, notice, refreshes, swaps, timers };
 }
 
 test("each card shows its own progress and refreshes the list when it finishes", () => {
@@ -198,33 +200,18 @@ test("a start-panel form reports a failure in its own notice", () => {
   assert.equal(notice.textContent, "");
 });
 
-test("a hidden page closes its change stream and reopens it when shown", () => {
-  const { document, fire, streams } = harness();
-  assert.equal(streams.length, 1);
-  document.hidden = true;
-  fire("visibilitychange");
-  assert.equal(streams[0].closed, true);
-  assert.equal(streams.length, 1, "no stream while hidden");
-  document.hidden = false;
-  fire("visibilitychange");
-  assert.equal(streams.length, 2);
-  assert.equal(streams[1].closed, undefined);
-});
-
-test("a change stream the browser gave up on is reopened, and the page catches up", () => {
-  const { refreshes, streams, timers } = harness();
-  const first = streams[0];
-  first.listeners.open();
-  assert.deepEqual(refreshes, [], "a page's first stream has nothing to catch up on");
-  first.listeners.error();
-  assert.equal(timers.length, 0, "the browser is still retrying this one itself");
-
-  first.readyState = 2;
-  first.listeners.error();
+test("a change stream that never opened is tried again, without a message", () => {
+  const { changes, fire, notice, swaps, timers } = harness();
+  // htmx's extension reconnects a stream that drops. One that fails to open
+  // is an ordinary failed request, so the page asks again.
+  fire("htmx:response:error", { ctx: { sourceElement: changes, request: { method: "GET" } } });
   assert.deepEqual(timers.map(timer => timer.ms), [5000]);
+  assert.equal(notice.textContent, "");
+  assert.equal(swaps.length, 0);
   timers[0].fn();
-  assert.equal(first.closed, true);
-  assert.equal(streams.length, 2);
-  streams[1].listeners.open();
-  assert.deepEqual(refreshes, ["instanceListRefresh", "conversationRefresh"]);
+  // Swapping the element is what makes htmx open a stream for it.
+  assert.equal(swaps.length, 1);
+  assert.equal(swaps[0].target, changes);
+  assert.equal(swaps[0].swap, "outerHTML");
+  assert.equal(swaps[0].text, '<div id="changes" hx-sse:connect="/events" hidden></div>');
 });

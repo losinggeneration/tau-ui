@@ -22,21 +22,30 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
   const other = element({ "hx-post": "/worker/older/lifecycle" });
   const prompt = element({ "data-commands": "/worker/old/commands", "data-complete": "/worker/old/complete" });
   const view = element({ "hx-get": "/sidebar?active=old" });
+  const swaps = [];
+  // The element htmx's SSE extension streams changes through.
+  const changes = {
+    id: "changes", matches: () => false, closest: () => null,
+    cloneNode: () => ({
+      url: "/worker/old/events",
+      setAttribute(name, value) { if (name === "hx-sse:connect") this.url = value; },
+      get outerHTML() { return `<div id="changes" hx-sse:connect="${this.url}" hidden></div>`; },
+    }),
+  };
   const body = { addEventListener(name, handler) { (handlers[name] ??= []).push(handler); } };
   const location = { pathname, search };
   const document = {
     body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => ({ className: "", textContent: "" }),
-    querySelector: selector => selector === "#feed" ? feed : null,
+    querySelector: selector => ({ "#feed": feed, "#changes": changes })[selector] ?? null,
     querySelectorAll: selector => selector === "[data-used]" ? [] : [feed, list, other, prompt, view],
   };
   runInNewContext(script, {
     document, location,
-    EventSource: class { addEventListener() {} close() {} },
     setTimeout: () => 0, clearTimeout() {},
     setInterval: () => 0, clearInterval() {},
     history: { replaceState(_, __, url) { location.pathname = url; } },
-    htmx: { trigger: (_, name) => calls.push(name) },
+    htmx: { trigger: (_, name) => calls.push(name), swap: ctx => swaps.push(ctx) },
     localStorage: { getItem: () => null, setItem() {} },
     sessionStorage: { getItem: () => null, setItem() {} },
   });
@@ -49,11 +58,11 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
     for (const handler of handlers[name] ?? []) handler(event);
     return event;
   };
-  return { calls, failFeed, feed, fire, list, other, prompt, view, location };
+  return { calls, failFeed, feed, fire, list, other, prompt, swaps, view, location };
 }
 
 test("a replacement moves the page in place", () => {
-  const { calls, failFeed, feed, list, other, prompt, view, location } = harness();
+  const { calls, failFeed, feed, list, other, prompt, swaps, view, location } = harness();
   failFeed({ "X-Tau-Replacement": "new" });
   assert.equal(location.pathname, "/worker/new");
   assert.equal(feed.attributes["hx-get"], "/worker/new/feed?session=s");
@@ -62,6 +71,8 @@ test("a replacement moves the page in place", () => {
   assert.equal(view.attributes["hx-get"], "/sidebar?active=new");
   assert.equal(other.attributes["hx-post"], "/worker/older/lifecycle");
   assert.deepEqual(calls, ["instanceListRefresh", "conversationRefresh"]);
+  // The change stream moves too: its element is swapped for one at the new address.
+  assert.deepEqual(swaps.map(swap => swap.text), ['<div id="changes" hx-sse:connect="/worker/new/events" hidden></div>']);
 });
 
 test("a restarting instance stays on the page until it's replaced", () => {

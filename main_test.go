@@ -323,6 +323,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/history?session=session&before=previous", "Older prompt"},
 		{"/worker/worker/feed?session=session", `data-status="Running"`},
 		{"/htmx.min.js", "htmx"},
+		{"/hx-sse.min.js", `registerExtension("sse"`},
+		{"/", `"extensions":"sse"`},
+		{"/", `<div id="changes" hx-sse:connect="/events" hidden></div>`},
+		{"/worker/worker", `<div id="changes" hx-sse:connect="/worker/worker/events" hidden></div>`},
 		{"/code.css", ".chroma"},
 	} {
 		w := request(http.MethodGet, check.path, true, "", nil)

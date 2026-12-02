@@ -382,42 +382,26 @@ function followInstance(id) {
       }
     }
   }
-  listenForChanges();
+  connectChanges(`${to}/events`);
   htmx.trigger(document.body, "instanceListRefresh");
   htmx.trigger(document.body, "conversationRefresh");
 }
 
-// The server says when something changed, and the page refetches it. The slow
-// polls in the page stay as a backstop for a dropped stream.
-// A hidden page holds no stream. Browsers allow only a few connections to a
-// host, and a handful of background tabs would use them all.
-let changes = null;
-let changesRetry = 0;
-function listenForChanges(reopened = false) {
-  changes?.close();
-  changes = null;
-  if (changesRetry) changesRetry = clearTimeout(changesRetry);
-  if (document.hidden) return;
-  const worker = location.pathname.startsWith("/worker/") ? location.pathname.slice("/worker/".length) : "";
-  const stream = changes = new EventSource(`/events?worker=${worker}`);
-  const refresh = name => () => htmx.trigger(document.body, name);
-  stream.addEventListener("instances", refresh("instanceListRefresh"));
-  stream.addEventListener("conversation", refresh("conversationRefresh"));
-  // Catch up on anything missed while the stream was down. A page's first
-  // stream has nothing to catch up on: the page just loaded.
-  let fresh = !reopened;
-  stream.addEventListener("open", () => {
-    if (fresh) return void (fresh = false);
-    htmx.trigger(document.body, "instanceListRefresh");
-    htmx.trigger(document.body, "conversationRefresh");
-  });
-  // The browser reconnects a dropped stream by itself, but gives up for good
-  // on an error response, such as a proxy's 502 while Tau UI restarts.
-  stream.addEventListener("error", () => {
-    if (stream.readyState === EventSource.CLOSED) changesRetry = setTimeout(() => listenForChanges(true), 5000);
-  });
+// The server says when something changed: htmx's SSE extension turns each
+// event on the #changes stream into the DOM event a list refetches on. It
+// reconnects a dropped stream and holds none while the page is hidden, since
+// browsers allow only a few connections to a host. The slow polls in the
+// page stay as a backstop.
+
+// Opens the stream again, at a new address after a restart. htmx closes a
+// stream when its element leaves the page, so the element is swapped for a
+// fresh one. Processing it again in place would leave the old stream running.
+function connectChanges(url) {
+  const old = document.querySelector("#changes");
+  const fresh = old.cloneNode();
+  if (url) fresh.setAttribute("hx-sse:connect", url);
+  htmx.swap({ sourceElement: old, target: old, swap: "outerHTML", text: fresh.outerHTML });
 }
-listenForChanges();
 
 // ---------- Reconnect ----------
 
@@ -529,6 +513,9 @@ function requestError(event) {
     // trying and let the countdown say when.
     if (state === "exited" && !replacement) stopRetrying();
     else startRetrying(reason);
+  } else if (source?.id === "changes") {
+    // The extension retries a stream that drops, but not one that never opened.
+    setTimeout(connectChanges, 5000);
   } else if (source?.matches(".show-full")) {
     source.closest("[data-full]").querySelector(".full-notice").textContent = "Could not load the full content. Try again.";
   } else if (source?.id === "queue-edit-form") {
@@ -815,7 +802,6 @@ document.addEventListener("htmx:after:swap", event => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  listenForChanges(true);
   if (document.hidden) return;
   htmx.trigger(document.body, "instanceListRefresh");
   htmx.trigger(document.body, "conversationRefresh");
