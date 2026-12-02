@@ -6,20 +6,23 @@ const { runInNewContext } = require("node:vm");
 
 const script = readFileSync(join(__dirname, "../web/ui.js"), "utf8");
 
-// A page of transcript rows: the archive, the feed, and a snapshot on its way in.
-function transcript({ archive = [], shown = [], incoming = [] }) {
-  const lists = { archive, shown, incoming };
+// A page of transcript rows: the archive, the feed's saved rows and live tail,
+// and a snapshot on its way in.
+function transcript({ archive = [], shown = [], live = [], incoming = [] }) {
+  const lists = { archive, shown, live, incoming };
   const listOf = node => Object.values(lists).find(list => list.includes(node));
-  function row(id, { live = false, resultOnly = false, command, status, output } = {}) {
+  function row(id, { live = false, resultOnly = false, command, status, output, open = false } = {}) {
     const attributes = new Set();
     if (live) attributes.add("data-live");
     if (resultOnly) attributes.add("data-result-only");
     const parts = { ".execution-status": { dataset: { status }, text: status }, ".execution-output": { text: output } };
+    const details = { open, setAttribute: name => details[name] = true };
     const node = {
       id, command,
       hasAttribute: name => attributes.has(name),
       removeAttribute: name => attributes.delete(name),
-      querySelector: selector => ({ ...parts[selector], replaceWith: next => parts[selector] = next }),
+      querySelector: selector => selector === "details" ? details :
+        ({ ...parts[selector], replaceWith: next => parts[selector] = next }),
       cloneNode: () => row(id, {
         live: attributes.has("data-live"), resultOnly: attributes.has("data-result-only"), command,
         status: parts[".execution-status"].text, output: parts[".execution-output"].text,
@@ -38,11 +41,12 @@ function transcript({ archive = [], shown = [], incoming = [] }) {
   const context = {
     document: {
       activeElement: {},
-      getElementById: id => [...archive, ...shown].find(node => node.id === id) ?? null,
+      getElementById: id => [...archive, ...shown, ...live].find(node => node.id === id) ?? null,
       querySelector: selector => ({
         "#feed": feed,
         "#scroll-feed": { addEventListener() {}, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: 0 }) },
         "#archive": { contains: node => archive.includes(node) },
+        "#live": { contains: node => live.includes(node) },
         "#recent": {
           contains: () => false,
           append: (...rows) => { for (const node of rows) node.remove(); archive.push(...rows); },
@@ -65,7 +69,12 @@ function transcript({ archive = [], shown = [], incoming = [] }) {
   const swap = () => handlers["htmx:before:swap"]({
     detail: { ctx: { target: feed, text: `window ${++polls}` }, tasks: [{ type: "main", fragment }] }, preventDefault() {},
   });
-  return { archive, shown, incoming, processed, row, swap };
+  // A poll from a cursor the server still has: only new rows, appended to #latest.
+  const append = () => handlers["htmx:before:swap"]({
+    detail: { ctx: { target: feed, text: `window ${++polls}` }, tasks: [{ type: "partial", target: { id: "latest" }, fragment }] },
+    preventDefault() {},
+  });
+  return { archive, shown, live, incoming, processed, row, swap, append };
 }
 
 test("a result that arrives alone joins the live call, which keeps its header and place", () => {
@@ -122,6 +131,47 @@ test("rows that roll out of the feed move to the archive as the rows they are", 
   assert.deepEqual(page.shown, [second]);
   assert.deepEqual(page.incoming, next);
   assert.deepEqual(page.processed, []);
+});
+
+test("a poll appends rows after its cursor and leaves the rows already shown alone", () => {
+  const page = transcript({
+    shown: [["entry:1"], ["tool:1", { command: "make", status: "Done", output: "built" }]],
+    incoming: [["entry:2"]],
+  });
+  const shown = page.shown.slice();
+  const incoming = page.incoming.slice();
+  page.append();
+  assert.deepEqual(page.shown, shown);
+  assert.deepEqual(page.incoming, incoming);
+  assert.deepEqual(page.archive, []);
+  assert.deepEqual(page.processed, []);
+});
+
+test("a result appended after the cursor joins its call where the call already is", () => {
+  const page = transcript({
+    shown: [["tool:1", { command: "make", status: "Running" }]],
+    incoming: [["tool:1", { resultOnly: true, status: "Done", output: "built" }], ["entry:2"]],
+  });
+  const [call] = page.shown;
+  const [, next] = page.incoming;
+  page.append();
+  assert.deepEqual(page.shown, [call]);
+  assert.deepEqual(page.incoming, [next]);
+  assert.equal(call.querySelector(".execution-status").text, "Done");
+  assert.equal(call.querySelector(".execution-output").text, "built");
+  assert.deepEqual(page.processed, [call]);
+});
+
+test("a call Tau has just saved leaves the live tail and stays open", () => {
+  const page = transcript({
+    live: [["tool:2", { live: true, command: "make test", status: "Running", open: true }]],
+    incoming: [["tool:2", { command: "make test", status: "Running" }]],
+  });
+  const [saved] = page.incoming;
+  page.append();
+  // The live tail's own morph drops the old row.
+  assert.deepEqual(page.incoming, [saved]);
+  assert.equal(saved.querySelector("details").open, true);
 });
 
 test("the transcript follows from the bottom until scrolled up past 5% of its height", () => {

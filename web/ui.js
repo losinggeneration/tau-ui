@@ -293,19 +293,21 @@ function adoptResult(call, result) {
   call.removeAttribute("data-live");
 }
 
-// Each entry shows once on the page. The feed's copy replaces an archived
-// one, except that a result arriving alone joins the call it belongs to, so
-// the call keeps its header and arguments.
-function settleRows(rows) {
-  const archive = document.querySelector("#archive");
+// Each entry shows once on the page. An incoming row replaces a copy the
+// swap would leave in place, except that a result arriving alone joins the
+// call it belongs to, so the call keeps its header and arguments. stays says
+// which rows on the page the swap leaves where they are.
+function settleRows(rows, stays) {
   const status = row => row.querySelector(".execution-status").dataset.status;
   for (const row of rows.querySelectorAll("[data-entry]")) {
     const shown = document.getElementById(row.id);
     if (!shown || shown === row) continue;
-    const archived = archive.contains(shown);
+    const kept = stays(shown);
     if (!row.hasAttribute("data-result-only") || shown.hasAttribute("data-result-only")) {
-      if (archived) shown.remove();
-    } else if (archived) {
+      if (kept) shown.remove();
+      // A call Tau has just saved leaves the live tail. It stays open if it was.
+      else if (shown.querySelector("details")?.open) row.querySelector("details")?.setAttribute("open", "");
+    } else if (kept) {
       // A saved result never changes, so one that's already there stays put.
       if (status(shown) !== status(row)) {
         adoptResult(shown, row);
@@ -313,7 +315,7 @@ function settleRows(rows) {
       }
       row.remove();
     } else {
-      // The morph is about to rewrite the call's row, so give it a copy to keep.
+      // The swap is about to rewrite or drop the call's row, so give it a copy to keep.
       const call = shown.cloneNode(true);
       adoptResult(call, row);
       row.replaceWith(call);
@@ -321,31 +323,45 @@ function settleRows(rows) {
   }
 }
 
-// Readies the page for a snapshot before htmx morphs it into the feed. The
-// morph keeps every row both sides have, with its focus and open details, and
-// removes the rest.
-function prepareFeed(incoming) {
-  const saved = [...feed.querySelectorAll("[data-entry]:not([data-live])")];
-  const next = row => incoming.getElementById(row.id);
-  // Tau's snapshot is a bounded window. Rows that rolled out of it move to
-  // the archive first, as the nodes they are, so nothing about them is lost.
-  const overlap = saved.findIndex(row => next(row) &&
-    (!next(row).hasAttribute("data-result-only") || row.hasAttribute("data-result-only")));
-  if (overlap > 0 || (overlap < 0 && saved.some(next))) {
-    const recent = document.querySelector("#recent");
-    const focused = document.activeElement;
-    // A result may still be in the window after its call rolls out.
-    recent.append(...saved.slice(0, overlap < 0 ? saved.length : overlap));
-    // Moving a row takes focus off it.
-    if (recent.contains(focused)) focused.focus({preventScroll: true});
+const archived = row => document.querySelector("#archive").contains(row);
+
+// Readies the page for a feed response before htmx swaps it in. Most polls
+// send only what changed since the page's cursor: new rows to append to
+// #latest, changed rows to morph by id, and the live tail. The rest of the
+// transcript isn't touched, so a row keeps its open details, expanded
+// content, and scroll. A poll whose cursor Tau no longer has gets the whole
+// window, and the morph keeps every row both sides have and removes the rest.
+function prepareFeed(tasks) {
+  const main = tasks.find(task => task.type === "main");
+  if (main) {
+    const incoming = main.fragment;
+    const saved = [...feed.querySelectorAll("[data-entry]:not([data-live])")];
+    const next = row => incoming.getElementById(row.id);
+    // Tau's snapshot is a bounded window. Rows that rolled out of it move to
+    // the archive first, as the nodes they are, so nothing about them is lost.
+    const overlap = saved.findIndex(row => next(row) &&
+      (!next(row).hasAttribute("data-result-only") || row.hasAttribute("data-result-only")));
+    if (overlap > 0 || (overlap < 0 && saved.some(next))) {
+      const recent = document.querySelector("#recent");
+      const focused = document.activeElement;
+      // A result may still be in the window after its call rolls out.
+      recent.append(...saved.slice(0, overlap < 0 ? saved.length : overlap));
+      // Moving a row takes focus off it.
+      if (recent.contains(focused)) focused.focus({preventScroll: true});
+    }
   }
   // Content the reader loaded in full stays loaded while its part is the same one.
   for (const full of feed.querySelectorAll("[data-expanded]")) {
     const part = full.parentElement;
-    incoming.querySelector(`[data-full="${CSS.escape(part.dataset.full)}"]`)
-      ?.replaceChildren(...part.cloneNode(true).childNodes);
+    for (const {fragment} of tasks) {
+      fragment.querySelector(`[data-full="${CSS.escape(part.dataset.full)}"]`)
+        ?.replaceChildren(...part.cloneNode(true).childNodes);
+    }
   }
-  settleRows(incoming);
+  if (main) settleRows(main.fragment, archived);
+  const appended = tasks.find(task => task.target?.id === "latest");
+  const live = document.querySelector("#live");
+  if (appended) settleRows(appended.fragment, row => !live.contains(row));
 }
 
 // Moves this page to a restarted instance without reloading, so the draft and
@@ -743,15 +759,14 @@ document.addEventListener("htmx:before:swap", event => {
   const target = swapTarget(event);
   if (!target) return;
   if (target === feed) {
-    // An unchanged snapshot morphs into the feed too, and changes nothing.
+    // Every poll lands here, even one that only redraws the live tail.
     const top = viewport.getBoundingClientRect().top;
     const anchor = Array.from(viewport.querySelectorAll("[data-entry]:not([data-live])"))
       .find(row => row.getBoundingClientRect().bottom > top);
     scrollAnchor = anchor && [anchor.id, anchor.getBoundingClientRect().top - top];
     trackScroll(); // A scroll whose event hasn't fired yet still counts.
     swappingFeed = true;
-    const main = event.detail.tasks.find(task => task.type === "main");
-    if (main) prepareFeed(main.fragment);
+    prepareFeed(event.detail.tasks);
   } else if (target.matches?.(".history-control")) {
     oldHeight = viewport.scrollHeight;
   }
@@ -780,7 +795,7 @@ document.addEventListener("htmx:after:swap", event => {
   } else if (target.matches?.("[data-full]")) stopFollowingIfExpanded();
   else if (oldHeight !== undefined && target.matches?.(".history-control")) {
     // Older messages can bring the call for a result the feed shows alone.
-    settleRows(feed);
+    settleRows(feed, archived);
     viewport.scrollTop += viewport.scrollHeight - oldHeight;
     oldHeight = undefined;
   }

@@ -1018,6 +1018,9 @@ a.back:hover {
   list-style: none;
 }
 
+/* Saved rows and the live tail are swapped apart but read as one list. */
+#latest, #live { display: contents; }
+
 article.message,
 .message {
   position: relative;

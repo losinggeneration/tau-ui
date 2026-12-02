@@ -258,7 +258,7 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		v.CWD, v.Session = v.Registry.Current.CWD, v.Registry.Current.SessionID
-		f, err := snapshot(ctx, c, v.ID, "")
+		f, err := snapshot(ctx, c, v.ID, "", "")
 		if err != nil {
 			v.Feed.Error = err.Error()
 			return nil
@@ -304,11 +304,20 @@ func (q queueView) EditableCount() int {
 type feedView struct {
 	ID, Session, Before, Error string
 	Instance                   instance
-	Messages                   []message
-	Requests                   []dialog
-	Queue                      queueView
-	Busy, Changed              bool
-	UsageWait                  *usageLimitWait
+	// Messages are the rows Tau has saved. When Append is set the page
+	// already shows the window up to the entry it sent as its cursor, so
+	// Messages holds only the rows after it, and Updated the rows before it
+	// that a later result or live progress has changed.
+	Messages, Updated []message
+	// Live is the tail Tau hasn't saved yet. It's replaced whole each time.
+	Live []message
+	// Cursor is the newest entry in the window. The page sends it back.
+	Cursor        string
+	Append, Empty bool
+	Requests      []dialog
+	Queue         queueView
+	Busy, Changed bool
+	UsageWait     *usageLimitWait
 	// Header chip: model, thinking level, and context use.
 	Model, Thinking string
 	ContextPct      float64
@@ -337,7 +346,9 @@ func (v feedView) ContextLevel() string {
 	}
 }
 
-func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected string) (feedView, error) {
+// snapshot reads the conversation. after is the cursor of the snapshot the
+// page shows, or empty for the whole window.
+func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected, after string) (feedView, error) {
 	v := feedView{ID: id, Session: expected}
 	s, err := c.SnapshotPreview(ctx, id)
 	if err != nil {
@@ -370,7 +381,7 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected str
 		}
 	}
 	v.UsageWait = live.UsageLimitWait
-	v.Messages = (contentSource{id, v.Session}).transcript(s.History.Entries, live)
+	v.split((contentSource{id, v.Session}).transcript(s.History.Entries, live), s.History.Entries, after)
 	for _, raw := range s.UIRequests {
 		var d dialog
 		if err := json.Unmarshal(raw, &d); err != nil {
@@ -381,12 +392,38 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected str
 	return v, nil
 }
 
+// split sorts the rows into saved and live, and with a cursor still in the
+// window, keeps only the saved rows the page doesn't have as they are.
+// Without one, as when Tau's window has moved past it, the page gets them all.
+func (v *feedView) split(rows []message, entries []client.HistoryEntry, after string) {
+	v.Empty = len(rows) == 0
+	seen := -1
+	if len(entries) != 0 {
+		v.Cursor = entries[len(entries)-1].EntryID
+		if after != "" {
+			seen = slices.IndexFunc(entries, func(e client.HistoryEntry) bool { return e.EntryID == after })
+		}
+	}
+	v.Append = seen >= 0
+	for _, row := range rows {
+		switch {
+		case row.Live:
+			v.Live = append(v.Live, row)
+		case !v.Append || row.first > seen:
+			v.Messages = append(v.Messages, row)
+		case row.last > seen:
+			row.OOB = true
+			v.Updated = append(v.Updated, row)
+		}
+	}
+}
+
 func (a app) feed(w http.ResponseWriter, r *http.Request) {
 	id, expected := r.PathValue("id"), r.URL.Query().Get("session")
 	v := feedView{ID: id, Session: expected}
 	var next, state string
 	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
-		v, err = snapshot(ctx, c, id, expected)
+		v, err = snapshot(ctx, c, id, expected, r.URL.Query().Get("after"))
 		if err != nil {
 			next, state = a.restarts.fate(ctx, c, id, expected)
 			return err

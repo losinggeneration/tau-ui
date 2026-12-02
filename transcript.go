@@ -19,6 +19,11 @@ type message struct {
 	Images               []messageImage
 	Live                 bool
 	Run                  *execution
+	// OOB morphs the row into its place on the page from a feed poll.
+	OOB bool
+	// first and last are the history entries that made the row and last
+	// changed it. Live progress counts as later than any entry.
+	first, last int
 }
 
 type messageImage struct{ URL, Alt string }
@@ -185,10 +190,12 @@ func (src contentSource) userMessage(entry string, msg sdk.Message) message {
 func (src contentSource) transcript(entries []client.HistoryEntry, live liveActivity) []message {
 	var out []message
 	calls := make(map[string]*execution)
-	for _, entry := range entries {
+	rows := make(map[string]int) // A call's row in out, for its result to update.
+	for n, entry := range entries {
 		id := "entry:" + entry.EntryID
+		start := len(out)
 		if entry.Omitted {
-			out = append(out, message{ID: id, Role: "note", Full: src.link(entry.EntryID, "", "", nil)})
+			out = append(out, message{ID: id, Role: "note", Full: src.link(entry.EntryID, "", "", nil), first: n, last: n})
 			continue
 		}
 		var msg sdk.Message
@@ -231,6 +238,7 @@ func (src contentSource) transcript(entries []client.HistoryEntry, live liveActi
 					if block.ID != "" {
 						key = "tool:" + block.ID
 						calls[block.ID] = run
+						rows[block.ID] = len(out)
 					}
 					out = append(out, message{ID: key, Run: run})
 				} else if text := strings.TrimSpace(contentText(block)); text != "" {
@@ -252,8 +260,11 @@ func (src contentSource) transcript(entries []client.HistoryEntry, live liveActi
 				if msg.ToolCallID != "" {
 					id = "tool:" + msg.ToolCallID
 					calls[msg.ToolCallID] = run
+					rows[msg.ToolCallID] = len(out)
 				}
 				out = append(out, message{ID: id, Run: run})
+			} else if row, ok := rows[msg.ToolCallID]; ok {
+				out[row].last = n
 			}
 			run.Output, run.Status = messageText(msg), "Done"
 			if entry.Truncated {
@@ -288,12 +299,17 @@ func (src contentSource) transcript(entries []client.HistoryEntry, live liveActi
 		if msg.Role == "assistant" && msg.ErrorMessage != "" && messageText(msg) == "" {
 			out = append(out, message{ID: id + ":error", Role: "error", Text: msg.ErrorMessage})
 		}
+		for i := start; i < len(out); i++ {
+			out[i].first, out[i].last = n, n
+		}
 	}
 	for _, tool := range live.Tools {
 		run := calls[tool.ID]
 		if run == nil {
 			run = executionInput(tool.Name, json.RawMessage(tool.Input))
 			out = append(out, message{ID: "tool:" + tool.ID, Run: run, Live: true})
+		} else if run.Status == "" {
+			out[rows[tool.ID]].last = len(entries)
 		}
 		if run.Status == "" {
 			run.Output, run.Status = tool.Progress, "Running"

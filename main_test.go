@@ -322,6 +322,9 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/feed?session=old", "switched sessions"},
 		{"/worker/worker/history?session=session&before=previous", "Older prompt"},
 		{"/worker/worker/feed?session=session", `data-status="Running"`},
+		{"/worker/worker", `<input type="hidden" id="feed-cursor" name="after" value="current">`},
+		// A poll from a cursor Tau still has sends only what changed.
+		{"/worker/worker/feed?session=session&after=current", `<hx-partial hx-target="#live" hx-swap="innerMorph">`},
 		{"/htmx.min.js", "htmx"},
 		{"/hx-sse.min.js", `registerExtension("sse"`},
 		{"/", `"extensions":"sse"`},

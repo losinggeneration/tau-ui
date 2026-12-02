@@ -43,7 +43,8 @@
           {{if and .Before .Session}}{{template "history" (historyLink .ID .Session .Before)}}{{end}}
             <div class="messages" id="recent"></div>
           </div>
-          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-trigger="every 30s, conversationRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
+          {{/* A poll sends back the cursor of the snapshot the page shows. The answer then only appends new rows and morphs the ones that changed, so the rest stay as the reader left them. */}}
+          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-include="#feed-cursor" hx-trigger="every 30s, conversationRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
             {{template "feed" .Feed}}
           </div>
         </div>
@@ -358,12 +359,13 @@
 
 {{define "feed"}}
 {{if .OOB}}{{template "session-chip" .}}{{template "queue-panel" .}}{{end}}
-<div class="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}">
+<div class="feed-state" id="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}"{{if .Append}} hx-swap-oob="outerMorph"{{end}}>
 {{if .Error}}
   <p class="notice error" role="status">{{.Error}} Retrying automatically.</p>
 {{else if .Changed}}
   <p class="notice error" role="status">This instance switched sessions. Your draft is still on this page. <a href="/worker/{{.ID}}">Open the active session</a>.</p>
 {{else}}
+  <input type="hidden" id="feed-cursor" name="after" value="{{.Cursor}}">
   {{if .Requests}}
   <section class="requests" aria-label="Input requests">
     {{range .Requests}}
@@ -388,13 +390,26 @@
     {{end}}
   </section>
   {{end}}
-  <div class="messages" id="latest">
-    {{range .Messages}}{{template "message" .}}{{else}}{{if not .Busy}}<p class="hint">No messages yet. Send the first prompt below.</p>{{end}}{{end}}
-    {{if .UsageWait}}<p class="hint streaming usage-wait" data-resets-at="{{.UsageWait.ResetsAt}}">{{or .UsageWait.Provider "API"}} usage limit, <span>waiting to retry</span></p>
-    {{else if .Busy}}<p class="hint streaming">Tau is working</p>{{end}}
-  </div>
 {{end}}
 </div>
+{{if .Append}}
+  {{range .Updated}}{{template "message" .}}{{end}}
+  {{/* The live tail goes first. A tool call Tau has just saved leaves it before its saved row arrives, so the id is never on the page twice. */}}
+  <hx-partial hx-target="#live" hx-swap="innerMorph">{{template "live" .}}</hx-partial>
+  {{if .Messages}}<hx-partial hx-target="#latest" hx-swap="beforeend">{{range .Messages}}{{template "message" .}}{{end}}</hx-partial>{{end}}
+{{else if not (or .Error .Changed)}}
+  <div class="messages">
+    <div id="latest">{{range .Messages}}{{template "message" .}}{{end}}</div>
+    <div id="live">{{template "live" .}}</div>
+  </div>
+{{end}}
+{{end}}
+
+{{define "live"}}
+{{range .Live}}{{template "message" .}}{{end}}
+{{if and .Empty (not .Busy)}}<p class="hint">No messages yet. Send the first prompt below.</p>{{end}}
+{{if .UsageWait}}<p class="hint streaming usage-wait" data-resets-at="{{.UsageWait.ResetsAt}}">{{or .UsageWait.Provider "API"}} usage limit, <span>waiting to retry</span></p>
+{{else if .Busy}}<p class="hint streaming">Tau is working</p>{{end}}
 {{end}}
 
 {{define "queue-editor"}}
@@ -456,7 +471,7 @@
 
 {{define "message"}}
 {{if .Run}}
-<article class="execution" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}} {{if .Run.ResultOnly}}data-result-only{{end}}>
+<article class="execution" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}} {{if .Run.ResultOnly}}data-result-only{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
   {{with .Run}}
   <details>
     <summary>
@@ -482,7 +497,7 @@
   {{end}}
 </article>
 {{else}}
-<article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}>
+<article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
   <div class="message-label">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else if eq .Role "error"}}Error{{else}}Session{{end}}{{if .Live}} · live{{end}}</div>
   <div class="message-content" {{if .Full}}data-full="{{.Full}}"{{end}}>
     {{if eq .Role "error"}}<div class="message-text">{{.Text}}</div>{{else}}{{template "message-content" .}}{{end}}
