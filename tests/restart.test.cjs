@@ -17,7 +17,7 @@ function element(attributes) {
 function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": "/instances?active=old" }) {
   const handlers = {};
   const calls = [];
-  const feed = { ...element({ "hx-get": "/worker/old/feed?session=s" }), firstElementChild: null, lastResponse: "same" };
+  const feed = { ...element({ "hx-get": "/worker/old/feed?session=s" }), firstElementChild: null };
   const list = element(listAttrs);
   const other = element({ "hx-post": "/worker/older/lifecycle" });
   const prompt = element({ "data-commands": "/worker/old/commands", "data-complete": "/worker/old/complete" });
@@ -61,7 +61,6 @@ test("a replacement moves the page in place", () => {
   assert.deepEqual({ ...prompt.attributes }, { "data-commands": "/worker/new/commands", "data-complete": "/worker/new/complete" });
   assert.equal(view.attributes["hx-get"], "/sidebar?active=new");
   assert.equal(other.attributes["hx-post"], "/worker/older/lifecycle");
-  assert.equal(feed.lastResponse, undefined);
   assert.deepEqual(calls, ["instanceListRefresh", "conversationRefresh"]);
 });
 

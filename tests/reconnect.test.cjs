@@ -57,7 +57,6 @@ function harness() {
       dataset: {queueCount: "0", queuePaused: "false", ready: "true", session: "s", running: "false"},
       querySelector: () => ({innerHTML: ""}),
     },
-    lastResponse: "old",
     querySelectorAll: () => [],
   };
   const viewport = {

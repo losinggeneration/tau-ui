@@ -521,8 +521,6 @@ function requestError(event) {
       state === "restarting" ? "Instance restarting…" :
       state === "exited" ? "Worker exited." : "Connection lost. Reconnecting…";
     setProgress("connection", reason);
-    // The next feed must swap even if unchanged, since that clears this state.
-    delete feed.lastResponse;
     document.querySelector(".usage-wait")?.remove();
     showUsageWait();
     syncComposer();
@@ -769,20 +767,14 @@ document.addEventListener("htmx:finally:request", event => {
 document.addEventListener("htmx:before:swap", event => {
   const target = swapTarget(event);
   if (!target) return;
-  const ctx = event.detail.ctx;
   if (target === feed) {
-    const incoming = ctx.text.trim();
-    if (feed.lastResponse === incoming) {
-      event.preventDefault();
-      return;
-    }
+    // An unchanged snapshot morphs into the feed too, and changes nothing.
     const top = viewport.getBoundingClientRect().top;
     const anchor = Array.from(viewport.querySelectorAll("[data-entry]:not([data-live])"))
       .find(row => row.getBoundingClientRect().bottom > top);
     scrollAnchor = anchor && [anchor.id, anchor.getBoundingClientRect().top - top];
     trackScroll(); // A scroll whose event hasn't fired yet still counts.
     swappingFeed = true;
-    feed.lastResponse = incoming;
     const main = event.detail.tasks.find(task => task.type === "main");
     if (main) prepareFeed(main.fragment);
   } else if (target.matches?.(".history-control")) {
