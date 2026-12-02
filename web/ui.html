@@ -57,10 +57,7 @@
           </details>
           <ul id="toast-list" class="toast-stack" aria-label="Notifications" aria-live="polite" aria-relevant="additions"></ul>
         </div>
-        <details id="queue-panel" class="queue-panel mutation" {{if not (or .Feed.Queue.Total .Feed.Queue.Paused)}}hidden{{end}}>
-          <summary>Queued messages <span id="queue-count" class="badge">{{.Feed.Queue.Total}}</span> <span id="queue-paused" class="badge" {{if not .Feed.Queue.Paused}}hidden{{end}}>Paused</span></summary>
-          <div id="queue-items">{{template "queue-items" .Feed.Queue}}</div>
-        </details>
+        {{template "queue-panel" .Feed}}
         <form id="prompt-form" class="mutation" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="/worker/{{.ID}}/prompt" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .attachment-controls" hx-config="timeout:10m">
           <input type="hidden" name="session" value="{{.Session}}">
           <ul id="palette" class="command-palette" role="listbox" aria-label="Commands" hidden></ul>
@@ -86,7 +83,7 @@
         {{/* Composer commands post from here. Compacting can take minutes. */}}
         <div id="notice" hx-config="timeout:11m" hidden></div>
       </div>
-      <dialog id="controls" class="controls-sheet" aria-labelledby="controls-title" data-base="/worker/{{.ID}}/controls?session={{.Session}}">
+      <dialog id="controls" class="controls-sheet" aria-labelledby="controls-title">
         <div class="sheet-grip" aria-hidden="true"></div>
         <header class="sheet-header">
           <h2 id="controls-title">Session controls</h2>
@@ -360,9 +357,8 @@
 {{end}}
 
 {{define "feed"}}
-{{if .OOB}}{{template "session-chip" .}}{{end}}
-<div class="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}" data-queue-count="{{.Queue.Total}}" data-queue-paused="{{.Queue.Paused}}">
-<template id="queue-update">{{template "queue-items" .Queue}}</template>
+{{if .OOB}}{{template "session-chip" .}}{{template "queue-panel" .}}{{end}}
+<div class="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}">
 {{if .Error}}
   <p class="notice error" role="status">{{.Error}} Retrying automatically.</p>
 {{else if .Changed}}
@@ -429,6 +425,14 @@
 </form>
 {{end}}
 
+{{/* The panel sits by the composer. A feed poll morphs it out of band, so it stays as the reader left it: open or closed, and focused where it was. */}}
+{{define "queue-panel"}}
+<details id="queue-panel" class="queue-panel mutation" {{if not (or .Queue.Total .Queue.Paused)}}hidden{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
+  <summary>Queued messages <span id="queue-count" class="badge">{{.Queue.Total}}</span> <span id="queue-paused" class="badge" {{if not .Queue.Paused}}hidden{{end}}>Paused</span></summary>
+  <div id="queue-items">{{template "queue-items" .Queue}}</div>
+</details>
+{{end}}
+
 {{define "queue-items"}}
 {{if or .Paused (gt .EditableCount 1)}}
 <div class="queue-toolbar">
@@ -440,7 +444,7 @@
 {{if .Items}}
 <ul>
   {{range .Items}}
-  <li>
+  <li id="queued-{{.ID}}">
     <div><p class="eyebrow">{{if eq .Kind "steer"}}Steering{{else}}Follow-up{{end}}</p><p class="queue-preview">{{or .Text "Message with no text"}}</p></div>
     {{if .Editable}}<button type="button" class="quiet" data-queue-edit="{{.ID}}">Edit</button>{{end}}
   </li>

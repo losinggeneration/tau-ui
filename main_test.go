@@ -572,6 +572,9 @@ func TestHTTPToCoordinator(t *testing.T) {
 	for _, check := range []struct{ path, want, absent string }{
 		{"/worker/worker", `id="session-chip"`, ""},
 		{"/worker/worker/feed?session=session", `hx-swap-oob="true"`, ""},
+		{"/worker/worker", `<details id="queue-panel" class="queue-panel mutation" >`, `hx-swap-oob="outerMorph"`},
+		{"/worker/worker/feed?session=session", `<details id="queue-panel" class="queue-panel mutation"  hx-swap-oob="outerMorph">`, `id="queue-update"`},
+		{"/worker/worker/feed?session=session", `<li id="queued-queued-1">`, ""},
 		{"/worker/worker/controls?tab=session&session=session", "$1.37", ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="Controls work"`, ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="all" selected`, ""},

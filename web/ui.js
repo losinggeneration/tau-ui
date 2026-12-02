@@ -9,6 +9,7 @@ const send = document.querySelector("#send");
 const attachments = document.querySelector("#attachments");
 const attachmentList = document.querySelector("#attachment-list");
 const attachmentStatus = document.querySelector("#attachment-status");
+// A feed poll morphs the queue panel in place, so these stay the same elements.
 const queuePanel = document.querySelector("#queue-panel");
 const queueItems = document.querySelector("#queue-items");
 const queueEditor = document.querySelector("#queue-editor");
@@ -150,21 +151,6 @@ function showUsageWait() {
   const time = `${hours ? `${hours}h ` : ""}${hours || minutes ? `${minutes}m ` : ""}${left % 60}s`;
   // Tau retries shortly after the reset, so hold here until the next snapshot.
   wait.querySelector("span").textContent = left > 0 ? `retrying in ${time}` : "retrying now";
-}
-
-function syncQueue() {
-  const state = feed.firstElementChild;
-  const count = state.dataset.queueCount;
-  const items = state.querySelector("#queue-update");
-  const paused = state.dataset.queuePaused === "true";
-  // A paused, empty queue stays visible so it can still be resumed.
-  queuePanel.hidden = !Number(count) && !paused;
-  document.querySelector("#queue-paused").hidden = !paused;
-  document.querySelector("#queue-count").textContent = count;
-  if (items.innerHTML === queueItems.innerHTML) return;
-  const focusedID = document.activeElement?.dataset.queueEdit;
-  queueItems.replaceChildren(items.content.cloneNode(true));
-  if (focusedID !== undefined) queueItems.querySelector(`[data-queue-edit="${CSS.escape(focusedID)}"]`)?.focus({preventScroll: true});
 }
 
 // requestError reports failures, so the promise only needs to settle.
@@ -781,7 +767,6 @@ document.addEventListener("htmx:after:swap", event => {
     reconnecting = false;
     setProgress("connection");
     stopRetrying();
-    syncQueue();
     syncComposer();
     showUsageWait();
     if (following) bottom();

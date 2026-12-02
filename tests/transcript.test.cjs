@@ -150,7 +150,6 @@ test("the transcript follows from the bottom until scrolled up past 5% of its he
     setInterval: () => 0, clearInterval() {},
   };
   runInNewContext(script, context);
-  runInNewContext("syncQueue = () => {}", context);
   let response = 0;
   const poll = (growth = 200) => {
     const detail = { ctx: { target: feed, text: `update ${++response}` }, tasks: [] };

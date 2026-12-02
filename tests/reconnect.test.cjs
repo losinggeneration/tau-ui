@@ -54,8 +54,7 @@ function harness() {
   const live = { textContent: "" };
   const feed = {
     firstElementChild: {
-      dataset: {queueCount: "0", queuePaused: "false", ready: "true", session: "s", running: "false"},
-      querySelector: () => ({innerHTML: ""}),
+      dataset: {ready: "true", session: "s", running: "false"},
     },
     querySelectorAll: () => [],
   };
@@ -74,8 +73,6 @@ function harness() {
     "#progress-label": {textContent: ""},
     "#queue-panel": {hidden: false, querySelector: () => null},
     "#queue-items": {innerHTML: "", addEventListener() {}},
-    "#queue-paused": {hidden: false},
-    "#queue-count": {textContent: ""},
   };
   const body = {addEventListener(name, handler) { (handlers[name] ??= []).push(handler); }};
   const document = {
