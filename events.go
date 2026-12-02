@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sync"
@@ -12,6 +13,9 @@ const (
 	// which is what the instance list and the conversation refetch on.
 	eventInstances    = "instanceListRefresh"
 	eventConversation = "conversationRefresh"
+	// eventNotice carries a plugin notification as JSON {text, error}. Unlike
+	// the refresh events, each one is sent, since it's shown once and gone.
+	eventNotice = "pluginNotice"
 
 	// eventGap bounds how often one page refetches. Streaming output sends an
 	// event per chunk, and each event only means "refetch".
@@ -31,6 +35,7 @@ type eventSub struct {
 	worker  string
 	mu      sync.Mutex
 	pending map[string]bool
+	notices []string
 	wake    chan struct{}
 }
 
@@ -57,6 +62,33 @@ func (h *eventHub) publish(name, worker string) {
 	}
 }
 
+// notice sends a plugin notification to pages showing worker. A page that
+// isn't open misses it, as a terminal that isn't attached would.
+func (h *eventHub) notice(worker, text string, failed bool) {
+	if h == nil || worker == "" || text == "" {
+		return
+	}
+	data, _ := json.Marshal(map[string]any{"text": text, "error": failed})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.subs {
+		if s.worker != worker {
+			continue
+		}
+		s.mu.Lock()
+		// ponytail: drops the oldest past 20, a page that stalls that long has lost them anyway.
+		s.notices = append(s.notices, string(data))
+		if len(s.notices) > 20 {
+			s.notices = s.notices[len(s.notices)-20:]
+		}
+		s.mu.Unlock()
+		select {
+		case s.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
 func (h *eventHub) subscribe(worker string) *eventSub {
 	s := &eventSub{worker: worker, pending: make(map[string]bool), wake: make(chan struct{}, 1)}
 	h.mu.Lock()
@@ -71,15 +103,16 @@ func (h *eventHub) unsubscribe(s *eventSub) {
 	h.mu.Unlock()
 }
 
-func (s *eventSub) take() []string {
+func (s *eventSub) take() (names, notices []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	names := make([]string, 0, len(s.pending))
+	names = make([]string, 0, len(s.pending))
 	for name := range s.pending {
 		names = append(names, name)
 	}
 	clear(s.pending)
-	return names
+	notices, s.notices = s.notices, nil
+	return names, notices
 }
 
 func (a app) events(w http.ResponseWriter, r *http.Request) {
@@ -117,8 +150,12 @@ func (a app) events(w http.ResponseWriter, r *http.Request) {
 			view()
 			_, _ = fmt.Fprint(w, ": ping\n\n")
 		case <-s.wake:
-			for _, name := range s.take() {
+			names, notices := s.take()
+			for _, name := range names {
 				send(name)
+			}
+			for _, data := range notices {
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventNotice, data)
 			}
 		}
 		if err := rc.Flush(); err != nil {

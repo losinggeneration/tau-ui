@@ -109,6 +109,48 @@ if (progress) {
   progress.addEventListener("toggle", renderProgress);
 }
 
+// ---------- Header ----------
+
+// A phone's header shows only the conversation's name. Tapping it shows the
+// whole name, the path and the plugins' status, and tapping again hides them.
+const header = document.querySelector(".workspace-header");
+const headerTitle = header?.querySelector(".workspace-title");
+if (headerTitle) {
+  const compact = matchMedia("(max-width: 55.99rem), (max-width: 71.99rem) and (orientation: portrait)");
+  const expand = open => {
+    header.toggleAttribute("data-expanded", open);
+    if (compact.matches) headerTitle.setAttribute("aria-expanded", String(open));
+  };
+  // Only the compact header is a button. A wide one already shows everything.
+  const fit = () => {
+    if (compact.matches) {
+      headerTitle.setAttribute("role", "button");
+      headerTitle.tabIndex = 0;
+    } else {
+      for (const name of ["role", "tabindex", "aria-expanded"]) headerTitle.removeAttribute(name);
+    }
+    expand(false);
+  };
+  fit();
+  compact.addEventListener("change", fit);
+  headerTitle.addEventListener("click", () => {
+    if (compact.matches) expand(!header.hasAttribute("data-expanded"));
+  });
+  headerTitle.addEventListener("keydown", event => {
+    if (!compact.matches || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    expand(!header.hasAttribute("data-expanded"));
+  });
+}
+
+// Plugins' notifications arrive on the #changes stream as JSON {text, error}.
+document.addEventListener("pluginNotice", event => {
+  try {
+    const note = JSON.parse(event.detail.data);
+    toast(note.text, note.error);
+  } catch { /* A malformed notice has nothing to show. */ }
+});
+
 // Server responses land in the hidden #notice, which htmx targets.
 if (toastList) {
   const sink = document.querySelector("#notice");

@@ -961,6 +961,19 @@ a.back:hover {
   font-weight: 400;
 }
 
+.plugin-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 0.78rem;
+}
+
+.plugin-status[hidden] {
+  display: none;
+}
+
 .workspace-header .badge {
   margin-left: auto;
 }
@@ -2037,8 +2050,41 @@ textarea.prompt,
   }
 
   .workspace-title .eyebrow,
-  .workspace-title .instance-path {
+  .workspace-title .instance-path,
+  .workspace-title .plugin-status {
     display: none;
+  }
+
+  /* Tapping the name shows the rest: the whole name, path and status. */
+  .workspace-title[role="button"] {
+    cursor: pointer;
+  }
+
+  /* The back link and the chip keep the first row, and the title takes a
+     full-width row under them. Squeezed between them, it wrapped a few
+     letters a line. */
+  .workspace-header[data-expanded] {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+    padding-block: 0.4rem;
+  }
+
+  .workspace-header[data-expanded] .workspace-title {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .workspace-header[data-expanded] .workspace-title > * {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .workspace-header[data-expanded] .instance-path {
+    display: block;
+  }
+
+  .workspace-header[data-expanded] .plugin-status:not([hidden]) {
+    display: flex;
   }
 
   .workspace-title h1 {

@@ -34,6 +34,7 @@
         {{if .Project}}<a class="back button quiet" href="/projects/{{.Project.ID}}">Projects</a>{{else}}<a class="back button quiet" href="/">Instances</a>{{end}}
         <div class="workspace-title"><p class="eyebrow">Conversation</p><h1 id="workspace-name">{{.DisplayName}}</h1>
           {{if .CWD}}<p class="instance-path" title="{{.CWD}}">{{.CWD}}</p>{{end}}
+          {{template "plugin-status" .Feed}}
         </div>
         {{template "session-chip" .Feed}}
       </header>
@@ -358,7 +359,7 @@
 {{end}}
 
 {{define "feed"}}
-{{if .OOB}}{{template "session-chip" .}}{{template "queue-panel" .}}{{end}}
+{{if .OOB}}{{template "session-chip" .}}{{template "plugin-status" .}}{{template "queue-panel" .}}{{end}}
 <div class="feed-state" id="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}"{{if .Append}} hx-swap-oob="outerMorph"{{end}}>
 {{if .Error}}
   <p class="notice error" role="status">{{.Error}} Retrying automatically.</p>
@@ -539,6 +540,9 @@
 
 {{define "notice"}}<span class="{{if .Error}}error{{else}}success{{end}}">{{.Text}}</span>{{end}}
 
+
+{{/* Plugins' status lines, as a terminal shows them under its prompt. */}}
+{{define "plugin-status"}}<p id="plugin-status" class="plugin-status" aria-label="Plugin status" {{if .OOB}}hx-swap-oob="true"{{end}} {{if not .Statuses}}hidden{{end}}>{{range .Statuses}}<span>{{.}}</span>{{end}}</p>{{end}}
 
 {{define "session-chip"}}
 <button type="button" id="session-chip" class="session-chip" data-open="model" aria-label="Model and session controls" {{if .OOB}}hx-swap-oob="true"{{end}} {{if not .Model}}hidden{{end}}>

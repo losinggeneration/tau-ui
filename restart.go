@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"sync"
 	"time"
 
 	"github.com/losinggeneration/tau/rpc/client"
 	"github.com/losinggeneration/tau/rpc/coord"
+	"github.com/losinggeneration/tau/ui"
 )
 
 const (
@@ -139,6 +141,16 @@ func (t *restartWatch) watch(parent context.Context, socket string) {
 			}
 			if f.InstanceID != "" {
 				t.hub.publish(eventConversation, f.InstanceID)
+			}
+			if f.Type == coord.TypeEvent {
+				var ev struct {
+					Type    string `json:"type"`
+					Level   int    `json:"level"`
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(f.Event, &ev) == nil && ev.Type == "ui_notify" {
+					t.hub.notice(f.InstanceID, plain(ev.Message), ev.Level >= int(ui.NotifyWarn))
+				}
 			}
 			if f.Type != coord.TypeInstanceReplacement {
 				continue

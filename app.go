@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"math"
 	"mime"
 	"mime/multipart"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -321,9 +323,18 @@ type feedView struct {
 	// Header chip: model, thinking level, and context use.
 	Model, Thinking string
 	ContextPct      float64
+	// Statuses are the plugins' status lines, ordered by key.
+	Statuses []string
 	// OOB swaps the header chip in from a feed poll.
 	OOB bool
 }
+
+// terminalCodes matches the color (CSI) and link (OSC) escapes plugins put in
+// text meant for a terminal.
+var terminalCodes = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+
+// plain is plugin text without terminal escapes.
+func plain(s string) string { return strings.TrimSpace(terminalCodes.ReplaceAllString(s, "")) }
 
 // ModelShort drops the provider for the header chip.
 func (v feedView) ModelShort() string {
@@ -366,6 +377,11 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected, af
 		_ = json.Unmarshal(s.State.Model, &v.Model)
 	}
 	v.Thinking = s.State.ThinkingLevel
+	for _, key := range slices.Sorted(maps.Keys(s.State.Statuses)) {
+		if text := plain(s.State.Statuses[key]); text != "" {
+			v.Statuses = append(v.Statuses, text)
+		}
+	}
 	if st := s.State.Stats; st != nil {
 		v.Model, v.Thinking, v.ContextPct = cmp.Or(st.Model, v.Model), cmp.Or(st.ThinkingLevel, v.Thinking), st.ContextUsedPct
 	}

@@ -31,16 +31,16 @@ func TestEventHubCoalescesAndScopes(t *testing.T) {
 		h.publish(eventConversation, "w1")
 	}
 	h.publish(eventInstances, "")
-	if got := open.take(); !slices.Equal(sorted(got), []string{eventConversation, eventInstances}) {
+	if got, _ := open.take(); !slices.Equal(sorted(got), []string{eventConversation, eventInstances}) {
 		t.Errorf("w1 page got %v", got)
 	}
-	if got := other.take(); !slices.Equal(got, []string{eventInstances}) {
+	if got, _ := other.take(); !slices.Equal(got, []string{eventInstances}) {
 		t.Errorf("w2 page got %v", got)
 	}
-	if got := list.take(); !slices.Equal(got, []string{eventInstances}) {
+	if got, _ := list.take(); !slices.Equal(got, []string{eventInstances}) {
 		t.Errorf("list page got %v", got)
 	}
-	if got := open.take(); len(got) != 0 {
+	if got, _ := open.take(); len(got) != 0 {
 		t.Errorf("second take got %v", got)
 	}
 	h.unsubscribe(open)
@@ -50,3 +50,29 @@ func TestEventHubCoalescesAndScopes(t *testing.T) {
 }
 
 func sorted(s []string) []string { slices.Sort(s); return s }
+
+// Plugin notices go only to pages showing their worker, each one once.
+func TestEventHubNoticesAreScopedAndKept(t *testing.T) {
+	h := newEventHub()
+	open, other := h.subscribe("w1"), h.subscribe("w2")
+	h.notice("w1", "Mode set.", false)
+	h.notice("w1", "Unknown mode.", true)
+	want := []string{`{"error":false,"text":"Mode set."}`, `{"error":true,"text":"Unknown mode."}`}
+	if _, got := open.take(); !slices.Equal(got, want) {
+		t.Errorf("w1 page got %v", got)
+	}
+	if _, got := other.take(); len(got) != 0 {
+		t.Errorf("w2 page got %v", got)
+	}
+	if _, got := open.take(); len(got) != 0 {
+		t.Errorf("second take got %v", got)
+	}
+}
+
+// Plugins color their status for a terminal; the page shows the text alone.
+func TestPlainDropsTerminalCodes(t *testing.T) {
+	in := "○ 🐴 \x1b[38;2;128;128;128mponytail: \x1b[39m\x1b[1mULTRA\x1b[0m \x1b]8;;https://x\x07link\x1b]8;;\x1b\\ "
+	if got, want := plain(in), "○ 🐴 ponytail: ULTRA link"; got != want {
+		t.Errorf("plain = %q, want %q", got, want)
+	}
+}
