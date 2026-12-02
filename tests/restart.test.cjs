@@ -79,20 +79,12 @@ test("a replacement keeps the conversation inside its project", () => {
   assert.equal(list.attributes["hx-get"], "/projects/p1/list?active=new");
 });
 
-test("a sidebar swap moves the address bar to the switched view", () => {
-  const { fire, location } = harness("/");
-  fire("htmx:after:swap", { ctx: {
-    target: { id: "sidebar-view" },
-    response: { headers: { get: name => name === "X-Tau-Location" ? "/projects/p1" : null } },
-  } });
-  assert.equal(location.pathname, "/projects/p1");
+test("htmx pushes a sidebar view's address on a list page", () => {
+  const { fire } = harness("/");
+  assert.equal(fire("htmx:before:history:update", {}).defaultPrevented, false);
 });
 
 test("a conversation keeps its URL when only its sidebar swaps", () => {
-  const { fire, location } = harness();
-  fire("htmx:after:swap", { ctx: {
-    target: { id: "sidebar-view" },
-    response: { headers: { get: () => "/" } },
-  } });
-  assert.equal(location.pathname, "/worker/old");
+  const { fire } = harness();
+  assert.equal(fire("htmx:before:history:update", {}).defaultPrevented, true);
 });

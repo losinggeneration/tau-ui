@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">

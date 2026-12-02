@@ -609,13 +609,15 @@ document.addEventListener("htmx:after:swap", event => {
     projectDirList.querySelector("[data-project-location]"))?.focus({preventScroll: true});
 });
 
-// A sidebar swap moves the address bar, so a refresh reopens the same view.
-// Conversations keep theirs: the canonical sidebar comes from the URL there.
+// A sidebar swap names its view's address, and htmx pushes it, so a refresh
+// reopens the view and Back steps through the views. Conversations keep
+// theirs: the canonical sidebar comes from the URL there.
+document.addEventListener("htmx:before:history:update", event => {
+  if (location.pathname.startsWith("/worker/")) event.preventDefault();
+});
+
 document.addEventListener("htmx:after:swap", event => {
-  if (swapTarget(event)?.id !== "sidebar-view") return;
-  const target = event.detail.ctx.response.headers.get("X-Tau-Location");
-  if (target && !location.pathname.startsWith("/worker/")) history.replaceState(null, "", target);
-  bindInstanceList();
+  if (swapTarget(event)?.id === "sidebar-view") bindInstanceList();
 });
 
 // Working and Waiting persist across visits; Done starts closed on each page.

@@ -322,28 +322,29 @@ func (a app) startPanel(p project) *startPanelView {
 }
 
 // sidebar renders the switchable part of the sidebar for htmx swaps: the
-// view selector, the instance or project list, and its panel. The location
-// header lets the page move the address bar, so a refresh reopens the view.
+// view selector, the instance or project list, and its panel. HX-Push-Url
+// has htmx push the view's address, so a refresh reopens the view and Back
+// returns to the one before.
 func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	v := pageView{ID: q.Get("active")}
 	switch {
 	case q.Get("view") == "projects":
 		v.Projects = &projectsView{}
-		w.Header().Set("X-Tau-Location", "/projects")
+		w.Header().Set("HX-Push-Url", "/projects")
 	case q.Get("project") != "":
 		p, ok := a.projects.get(q.Get("project"))
 		if !ok {
 			// The project is gone; show the top of the Projects area.
 			v.Projects = &projectsView{}
-			w.Header().Set("X-Tau-Location", "/projects")
+			w.Header().Set("HX-Push-Url", "/projects")
 			break
 		}
 		v.Project = &p
 		v.Start = a.startPanel(p)
-		w.Header().Set("X-Tau-Location", "/projects/"+p.ID)
+		w.Header().Set("HX-Push-Url", "/projects/"+p.ID)
 	default:
-		w.Header().Set("X-Tau-Location", "/")
+		w.Header().Set("HX-Push-Url", "/")
 	}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, v.ID)

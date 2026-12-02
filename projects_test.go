@@ -344,14 +344,14 @@ func TestSidebarFragment(t *testing.T) {
 			t.Errorf("project sidebar is missing %q:\n%s", want, w.Body.String())
 		}
 	}
-	if w.Header().Get("X-Tau-Location") != "/projects/"+id {
-		t.Errorf("project sidebar location = %q", w.Header().Get("X-Tau-Location"))
+	if w.Header().Get("HX-Push-Url") != "/projects/"+id {
+		t.Errorf("project sidebar location = %q", w.Header().Get("HX-Push-Url"))
 	}
 
 	w = get("/sidebar?view=projects")
 	// Tau isn't running, so the list shows its error notice instead of rows;
 	// the row markup is covered by TestProjectTemplates.
-	if w.Header().Get("X-Tau-Location") != "/projects" || !strings.Contains(w.Body.String(), "Add a project") {
+	if w.Header().Get("HX-Push-Url") != "/projects" || !strings.Contains(w.Body.String(), "Add a project") {
 		t.Errorf("projects sidebar is wrong: %s", w.Body.String())
 	}
 
@@ -359,12 +359,12 @@ func TestSidebarFragment(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `id="directory"`) || strings.Contains(w.Body.String(), "project-row") {
 		t.Errorf("instances sidebar is wrong:\n%s", w.Body.String())
 	}
-	if w.Header().Get("X-Tau-Location") != "/" {
-		t.Errorf("instances sidebar location = %q", w.Header().Get("X-Tau-Location"))
+	if w.Header().Get("HX-Push-Url") != "/" {
+		t.Errorf("instances sidebar location = %q", w.Header().Get("HX-Push-Url"))
 	}
 
 	w = get("/sidebar?project=gone")
-	if w.Header().Get("X-Tau-Location") != "/projects" || !strings.Contains(w.Body.String(), "Add a project") {
+	if w.Header().Get("HX-Push-Url") != "/projects" || !strings.Contains(w.Body.String(), "Add a project") {
 		t.Errorf("a gone project should fall back to the top level: %s", w.Body.String())
 	}
 }
