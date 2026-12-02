@@ -518,7 +518,11 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 		if f.Get("inline") == "card" {
 			v.Notice = ""
 		}
-		render(w, "notice", notice{Text: cmp.Or(v.Error, v.Notice), Error: v.Error != ""})
+		if v.Error != "" {
+			explain(w, notice{Text: v.Error, Error: true})
+			return
+		}
+		render(w, "notice", notice{Text: v.Notice})
 		return
 	}
 	if v.Tab == "model" {

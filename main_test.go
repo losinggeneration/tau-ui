@@ -667,8 +667,9 @@ func TestHTTPToCoordinator(t *testing.T) {
 		}
 	}
 	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "action": {"compact"}, "value": {"too small"}, "inline": {"1"}})
-	if got := w.Body.String(); !strings.Contains(got, `class="error">nothing to compact`) || strings.Contains(got, "data-panel") {
-		t.Fatalf("inline compact failure: %s", got)
+	// The page swaps a 422 and no other error status.
+	if got := w.Body.String(); w.Code != http.StatusUnprocessableEntity || !strings.Contains(got, `class="error">nothing to compact`) || strings.Contains(got, "data-panel") {
+		t.Fatalf("inline compact failure: %d %s", w.Code, got)
 	}
 	// A failure in the panel keeps the panel's contents under the error.
 	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"compact"}, "value": {"too small"}})
@@ -693,7 +694,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Fatalf("expected a silent acknowledgement: %d %s", w.Code, w.Body.String())
 	}
 	w = request(http.MethodPost, path, true, "http://example.com", url.Values{"session": {"session"}})
-	if w.Header().Get("HX-Trigger") != "" || !strings.Contains(w.Body.String(), "Enter a message or attach a file.") {
+	if w.Code != http.StatusUnprocessableEntity || w.Header().Get("HX-Trigger") != "" || !strings.Contains(w.Body.String(), "Enter a message or attach a file.") {
 		t.Fatalf("expected a visible error: %d %s", w.Code, w.Body.String())
 	}
 	select {

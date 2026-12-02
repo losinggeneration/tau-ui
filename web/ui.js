@@ -510,6 +510,8 @@ function listProblem(text) {
 function requestError(event) {
   const ctx = event.detail.ctx;
   if (!ctx) return; // htmx also reports errors that aren't requests here.
+  // Tau UI explained this failure itself, and htmx put its words on the page.
+  if (ctx.response?.status === 422) return;
   const source = ctx.sourceElement;
   if (source && source === feed) {
     const replacement = ctx.response?.headers.get("X-Tau-Replacement");
@@ -783,13 +785,6 @@ document.addEventListener("htmx:before:swap", event => {
     feed.lastResponse = incoming;
     const main = event.detail.tasks.find(task => task.type === "main");
     if (main) prepareFeed(main.fragment);
-  } else if (target.matches?.("[data-full]")) {
-    const response = new DOMParser().parseFromString(ctx.text, "text/html");
-    const problem = response.body.firstElementChild;
-    if (problem?.hasAttribute("data-content-error")) {
-      event.preventDefault();
-      target.querySelector(".full-notice").textContent = problem.textContent;
-    }
   } else if (target.matches?.(".history-control")) {
     oldHeight = viewport.scrollHeight;
   }

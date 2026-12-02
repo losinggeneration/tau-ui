@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"4xx","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":false,"noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
@@ -496,7 +496,7 @@
 {{end}}
 
 {{define "show-full"}}
-<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-swap="innerMorph" hx-disable="this" hx-sync="#feed:replace">Show full content</button>
+<button type="button" class="quiet show-full" hx-get="{{.}}" hx-target="closest [data-full]" hx-status:422="target:'next .full-notice'" hx-swap="innerMorph" hx-disable="this" hx-sync="#feed:replace">Show full content</button>
 <span class="full-notice notice error" role="status"></span>
 {{end}}
 
@@ -506,8 +506,6 @@
 {{if .IsOutput}}<p class="eyebrow">Output</p><pre><code>{{.Output}}</code></pre>{{end}}
 {{if .Limited}}<p class="hint">This is the content Tau still has available.</p>{{end}}
 </div>{{end}}
-
-{{define "content-error"}}<span data-content-error>{{.}}</span>{{end}}
 
 {{define "history"}}
 {{if .Before}}<div class="history-control">

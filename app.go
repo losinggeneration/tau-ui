@@ -469,10 +469,19 @@ type notice struct {
 }
 
 func result(w http.ResponseWriter, good string, err error) {
-	v := notice{Text: good}
 	if err != nil {
-		v = failure(err)
+		explain(w, failure(err))
+		return
 	}
+	render(w, "notice", notice{Text: good})
+}
+
+// explain answers a request Tau UI couldn't carry out with the reason. The
+// page shows a 422 where the request's result would have gone. It shows no
+// other error status, because a proxy can send those and has nothing to say.
+func explain(w http.ResponseWriter, v notice) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusUnprocessableEntity)
 	render(w, "notice", v)
 }
 

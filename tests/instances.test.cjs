@@ -180,6 +180,14 @@ test("a failed request nobody claims is reported on the sidebar's notice line", 
   assert.match(notice.textContent, /^No confirmation\./);
 });
 
+test("a failure Tau UI explained gets no second message from the page", () => {
+  const { fire, notice } = harness();
+  const source = { matches: () => false, closest: () => null };
+  // htmx swaps a 422's own words into the request's target.
+  fire("htmx:response:error", { ctx: { sourceElement: source, request: { method: "POST" }, response: { status: 422 } } });
+  assert.equal(notice.textContent, "");
+});
+
 test("a start-panel form reports a failure in its own notice", () => {
   const { fire, notice } = harness();
   const own = { replaceChildren(note) { this.note = note; } };

@@ -107,8 +107,8 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 		content, err = (contentSource{worker, args.Session}).expand(data, args, part, index)
 	}
 	if err != nil {
-		// Keep the preview and retry button visible when expansion fails.
-		render(w, "content-error", err.Error())
+		// The page shows this beside the button, so the preview stays for a retry.
+		explain(w, notice{Text: err.Error(), Error: true})
 		return
 	}
 	render(w, "content-expanded", content)
