@@ -114,6 +114,9 @@ test("a command with choices opens the controls, and other text is still sent", 
   const model = composerHarness("/model");
   assert.equal(model.send(), true);
   assert.equal(model.controls.open, true);
+  // The panel is the source of its own load, so a failed load is the panel's to report.
+  assert.equal(model.posts[0].source, model.posts[0].target);
+  assert.ok(model.posts[0].source);
   for (const text of ["/retry this differently", "/unknown", "hello"]) {
     const h = composerHarness(text);
     assert.equal(h.send(), false, text);

@@ -20,13 +20,15 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
   const feed = { ...element({ "hx-get": "/worker/old/feed?session=s" }), firstElementChild: null, lastResponse: "same" };
   const list = element(listAttrs);
   const other = element({ "hx-post": "/worker/older/lifecycle" });
+  const prompt = element({ "data-commands": "/worker/old/commands", "data-complete": "/worker/old/complete" });
+  const view = element({ "hx-get": "/sidebar?active=old" });
   const body = { addEventListener(name, handler) { (handlers[name] ??= []).push(handler); } };
   const location = { pathname, search };
   const document = {
     body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => ({ className: "", textContent: "" }),
     querySelector: selector => selector === "#feed" ? feed : null,
-    querySelectorAll: selector => selector === "[data-used]" ? [] : [feed, list, other],
+    querySelectorAll: selector => selector === "[data-used]" ? [] : [feed, list, other, prompt, view],
   };
   runInNewContext(script, {
     document, location,
@@ -47,15 +49,17 @@ function harness(pathname = "/worker/old", search = "", listAttrs = { "hx-get": 
     for (const handler of handlers[name] ?? []) handler(event);
     return event;
   };
-  return { calls, failFeed, feed, fire, list, other, location };
+  return { calls, failFeed, feed, fire, list, other, prompt, view, location };
 }
 
 test("a replacement moves the page in place", () => {
-  const { calls, failFeed, feed, list, other, location } = harness();
+  const { calls, failFeed, feed, list, other, prompt, view, location } = harness();
   failFeed({ "X-Tau-Replacement": "new" });
   assert.equal(location.pathname, "/worker/new");
   assert.equal(feed.attributes["hx-get"], "/worker/new/feed?session=s");
   assert.equal(list.attributes["hx-get"], "/instances?active=new");
+  assert.deepEqual({ ...prompt.attributes }, { "data-commands": "/worker/new/commands", "data-complete": "/worker/new/complete" });
+  assert.equal(view.attributes["hx-get"], "/sidebar?active=new");
   assert.equal(other.attributes["hx-post"], "/worker/older/lifecycle");
   assert.equal(feed.lastResponse, undefined);
   assert.deepEqual(calls, ["instanceListRefresh", "conversationRefresh"]);

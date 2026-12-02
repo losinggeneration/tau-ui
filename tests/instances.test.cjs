@@ -9,9 +9,19 @@ const script = readFileSync(join(__dirname, "../web/ui.js"), "utf8");
 function harness(promptReply) {
   const handlers = {};
   const refreshes = [];
+  const streams = [];
+  const timers = [];
+  // The sidebar's notice line, as the notes it holds.
+  const notes = [];
   const notice = {
-    textContent: "",
-    append(child) { this.textContent += child.textContent; },
+    get textContent() { return notes.map(note => note.textContent).join(""); },
+    set textContent(text) { notes.length = 0; if (text) notes.push({ textContent: text }); },
+    append(child) { notes.push(child); },
+    prepend(child) { notes.unshift(child); },
+  };
+  const listProblem = () => {
+    const note = notes.find(note => note.dataset && "listProblem" in note.dataset);
+    return note ? { remove: () => notes.splice(notes.indexOf(note), 1) } : null;
   };
   const instances = {
     addEventListener() {}, querySelectorAll: () => [], contains: () => false,
@@ -22,13 +32,22 @@ function harness(promptReply) {
   };
   const document = {
     body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
-    createElement: () => ({ className: "", textContent: "" }),
-    querySelector: selector => ({ "#instance-list": instances, "#lifecycle-notice": notice })[selector] ?? null,
+    createElement: () => ({ className: "", textContent: "", dataset: {} }),
+    querySelectorAll: () => [],
+    querySelector: selector => selector === "#lifecycle-notice [data-list-problem]" ? listProblem() :
+      ({ "#instance-list": instances, "#lifecycle-notice": notice })[selector] ?? null,
   };
+  class EventSource {
+    static CLOSED = 2;
+    constructor() { this.readyState = 0; this.listeners = {}; streams.push(this); }
+    addEventListener(name, handler) { this.listeners[name] = handler; }
+    close() { this.closed = true; }
+  }
   runInNewContext(script, {
     document,
     location: { pathname: "/worker/w" },
-    EventSource: class { addEventListener() {} close() {} },
+    EventSource,
+    setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout() {},
     htmx: { trigger: (_, name) => refreshes.push(name) },
     prompt: () => promptReply,
     localStorage: { getItem: () => null, setItem() {} },
@@ -46,7 +65,7 @@ function harness(promptReply) {
     return { button, detail: { ctx: { sourceElement: elt } } };
   };
   const list = () => ({ ctx: { sourceElement: instances, target: instances } });
-  return { document, fire, card, list, notice, refreshes };
+  return { document, fire, card, list, notice, refreshes, streams, timers };
 }
 
 test("each card shows its own progress and refreshes the list when it finishes", () => {
@@ -129,4 +148,75 @@ test("renaming from a card sends the new name and skips a cancelled or unchanged
   assert.deepEqual({ ...confirm("") }, { blocked: false, sent: "" });
   assert.equal(confirm(null).blocked, true);
   assert.equal(confirm(" Old ").blocked, true);
+});
+
+test("a list that can't be fetched says so, and the note clears when it works again", () => {
+  const { fire, list, notice } = harness();
+  fire("htmx:error", list());
+  fire("htmx:error", list());
+  assert.equal(notice.textContent, "Can't reach Tau UI. The list updates when the connection returns.");
+  fire("htmx:after:swap", list());
+  assert.equal(notice.textContent, "");
+
+  // An error status carries the server's own explanation, in plain text.
+  const failed = (type, text) => {
+    const detail = list();
+    Object.assign(detail.ctx, { text, response: { headers: { get: () => type } } });
+    fire("htmx:response:error", detail);
+    return notice.textContent;
+  };
+  assert.equal(failed("text/plain; charset=utf-8", "This project is gone. Reload the page.\n"), "This project is gone. Reload the page.");
+  // A proxy's error page is markup, which says nothing useful here.
+  assert.equal(failed("text/html", "<html><h1>502 Bad Gateway</h1></html>"), "Can't reach Tau UI. The list updates when the connection returns.");
+});
+
+test("a failed request nobody claims is reported on the sidebar's notice line", () => {
+  const { fire, notice } = harness();
+  const source = { matches: () => false, closest: () => null };
+  fire("htmx:error", { ctx: { sourceElement: source, request: { method: "GET" } } });
+  assert.equal(notice.textContent, "Could not load that. Try again.");
+  notice.textContent = "";
+  fire("htmx:error", { ctx: { sourceElement: source, request: { method: "POST" } } });
+  assert.match(notice.textContent, /^No confirmation\./);
+});
+
+test("a start-panel form reports a failure in its own notice", () => {
+  const { fire, notice } = harness();
+  const own = { replaceChildren(note) { this.note = note; } };
+  const form = { querySelector: selector => selector === ".notice" ? own : null };
+  const source = { matches: () => false, closest: selector => selector === ".start-panel form, #wt-dialog form" ? form : null };
+  fire("htmx:error", { ctx: { sourceElement: source, request: { method: "POST" } } });
+  assert.match(own.note.textContent, /^No confirmation\./);
+  assert.equal(notice.textContent, "");
+});
+
+test("a hidden page closes its change stream and reopens it when shown", () => {
+  const { document, fire, streams } = harness();
+  assert.equal(streams.length, 1);
+  document.hidden = true;
+  fire("visibilitychange");
+  assert.equal(streams[0].closed, true);
+  assert.equal(streams.length, 1, "no stream while hidden");
+  document.hidden = false;
+  fire("visibilitychange");
+  assert.equal(streams.length, 2);
+  assert.equal(streams[1].closed, undefined);
+});
+
+test("a change stream the browser gave up on is reopened, and the page catches up", () => {
+  const { refreshes, streams, timers } = harness();
+  const first = streams[0];
+  first.listeners.open();
+  assert.deepEqual(refreshes, [], "a page's first stream has nothing to catch up on");
+  first.listeners.error();
+  assert.equal(timers.length, 0, "the browser is still retrying this one itself");
+
+  first.readyState = 2;
+  first.listeners.error();
+  assert.deepEqual(timers.map(timer => timer.ms), [5000]);
+  timers[0].fn();
+  assert.equal(first.closed, true);
+  assert.equal(streams.length, 2);
+  streams[1].listeners.open();
+  assert.deepEqual(refreshes, ["instanceListRefresh", "conversationRefresh"]);
 });

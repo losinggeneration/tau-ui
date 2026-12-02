@@ -302,6 +302,13 @@ if (viewport) {
   if (globalThis.ResizeObserver) new ResizeObserver(keepPinned).observe(viewport);
 }
 
+// htmx unwires everything a swap removes. A row that goes back on the page
+// needs its "Show full content" buttons wired again, one by one: htmx no
+// longer counts them as its own, so it won't find them under the row.
+function rewire(row) {
+  for (const button of row.querySelectorAll(".show-full")) htmx.process(button, true);
+}
+
 function reconcileRows() {
   const latest = new Map(Array.from(feed.querySelectorAll("[data-entry]"), row => [row.dataset.entry, row]));
   const previousCalls = new Map(previousRows.filter(row => row.matches(".execution:not([data-result-only])"))
@@ -321,7 +328,9 @@ function reconcileRows() {
   });
   if (overlap > 0 || (overlap < 0 && previousSaved.some(row => latest.has(row.dataset.entry)))) {
     // A result may still be in the window after its call rolls out.
-    document.querySelector("#recent").append(...previousSaved.slice(0, overlap < 0 ? previousSaved.length : overlap));
+    const kept = previousSaved.slice(0, overlap < 0 ? previousSaved.length : overlap);
+    document.querySelector("#recent").append(...kept);
+    kept.forEach(rewire);
   }
   previousRows = [];
   const seen = new Map();
@@ -343,6 +352,7 @@ function reconcileRows() {
       else {
         older?.remove();
         row.replaceWith(call);
+        rewire(call);
       }
       seen.set(key, call);
     } else {
@@ -359,17 +369,17 @@ function followInstance(id) {
   const from = location.pathname;
   const to = `/worker/${encodeURIComponent(id)}`;
   if (from === to || !from.startsWith("/worker/")) return;
-  const active = `/instances?active=${from.slice("/worker/".length)}`;
-  const routes = ["hx-get", "hx-post", "action", "src", "data-commands", "data-copy-reply", "data-full"];
+  const active = `?active=${from.slice("/worker/".length)}`;
+  const routes = ["hx-get", "hx-post", "action", "src", "data-commands", "data-complete", "data-copy-reply", "data-full"];
   // The address bar keeps the project query so the sidebar stays scoped.
   history.replaceState(null, "", to + (location.search ?? ""));
   for (const element of document.querySelectorAll(routes.map(name => `[${name}]`).join())) {
     for (const name of routes) {
       const value = element.getAttribute(name);
       if (value?.startsWith(`${from}/`)) element.setAttribute(name, to + value.slice(from.length));
-      else if (value === active) element.setAttribute(name, `/instances?active=${encodeURIComponent(id)}`);
-      else if (value?.startsWith("/projects/") && value.includes("?active=")) {
-        element.setAttribute(name, `${value.slice(0, value.indexOf("?active="))}?active=${encodeURIComponent(id)}`);
+      // The lists and the sidebar's view links name the open conversation.
+      else if (value?.endsWith(active)) {
+        element.setAttribute(name, `${value.slice(0, -active.length)}?active=${encodeURIComponent(id)}`);
       }
     }
   }
@@ -380,20 +390,32 @@ function followInstance(id) {
 
 // The server says when something changed, and the page refetches it. The slow
 // polls in the page stay as a backstop for a dropped stream.
+// A hidden page holds no stream. Browsers allow only a few connections to a
+// host, and a handful of background tabs would use them all.
 let changes = null;
-function listenForChanges() {
+let changesRetry = 0;
+function listenForChanges(reopened = false) {
   changes?.close();
+  changes = null;
+  if (changesRetry) changesRetry = clearTimeout(changesRetry);
+  if (document.hidden) return;
   const worker = location.pathname.startsWith("/worker/") ? location.pathname.slice("/worker/".length) : "";
-  changes = new EventSource(`/events?worker=${worker}`);
+  const stream = changes = new EventSource(`/events?worker=${worker}`);
   const refresh = name => () => htmx.trigger(document.body, name);
-  changes.addEventListener("instances", refresh("instanceListRefresh"));
-  changes.addEventListener("conversation", refresh("conversationRefresh"));
-  // Catch up on anything missed while the stream was down.
-  let opened = false;
-  changes.addEventListener("open", () => {
-    if (!opened) return void (opened = true);
+  stream.addEventListener("instances", refresh("instanceListRefresh"));
+  stream.addEventListener("conversation", refresh("conversationRefresh"));
+  // Catch up on anything missed while the stream was down. A page's first
+  // stream has nothing to catch up on: the page just loaded.
+  let fresh = !reopened;
+  stream.addEventListener("open", () => {
+    if (fresh) return void (fresh = false);
     htmx.trigger(document.body, "instanceListRefresh");
     htmx.trigger(document.body, "conversationRefresh");
+  });
+  // The browser reconnects a dropped stream by itself, but gives up for good
+  // on an error response, such as a proxy's 502 while Tau UI restarts.
+  stream.addEventListener("error", () => {
+    if (stream.readyState === EventSource.CLOSED) changesRetry = setTimeout(() => listenForChanges(true), 5000);
   });
 }
 listenForChanges();
@@ -462,6 +484,30 @@ function sendAttempt() {
   retryTimer.unref?.();
 }
 
+// A problem line for a notice area.
+function problemNote(text) {
+  const note = document.createElement("span");
+  note.className = "error";
+  note.textContent = text;
+  return note;
+}
+
+// Reports a problem on any page: as a toast in a conversation, and on the
+// sidebar's notice line on a page that has no toasts.
+function report(text) {
+  if (toastList) toast(text, true);
+  else document.querySelector("#lifecycle-notice").append(problemNote(text));
+}
+
+// Says the list couldn't be fetched. The note goes when a fetch works again.
+function listProblem(text) {
+  document.querySelector("#lifecycle-notice [data-list-problem]")?.remove();
+  if (!text) return;
+  const note = problemNote(text);
+  note.dataset.listProblem = "";
+  document.querySelector("#lifecycle-notice").prepend(note);
+}
+
 function requestError(event) {
   const ctx = event.detail.ctx;
   if (!ctx) return; // htmx also reports errors that aren't requests here.
@@ -489,25 +535,30 @@ function requestError(event) {
   } else if (source?.id === "queue-edit-form") {
     document.querySelector("#queue-edit-notice").textContent = "Could not confirm the edit. Check the queue before trying again.";
   } else if (source?.closest(".instance-card")) {
-    const problem = document.createElement("span");
-    problem.className = "error";
-    problem.textContent = "No confirmation. Check the instance list before trying again.";
-    document.querySelector("#lifecycle-notice").append(problem);
+    document.querySelector("#lifecycle-notice").append(problemNote("No confirmation. Check the instance list before trying again."));
   } else if (source?.matches?.("[data-browse]") || (projectPicker && projectPicker.contains(source))) {
     projectDirNotice.textContent = "Could not load folders. Try again or enter the path manually.";
     projectDirNotice.classList.add("error");
-  } else if (source?.id === "notice") {
-    toast("No confirmation. Check Tau before trying again; nothing was resent.", true);
-  } else if (source && controlsBody?.contains(source)) {
-    const notice = document.createElement("p");
-    notice.className = "notice error";
-    notice.textContent = "No confirmation. Check Tau before trying again; nothing was resent.";
-    controlsBody.prepend(notice);
-    controlsBody.scrollTop = 0;
-  } else if (source?.closest(".mutation")) {
-    const text = "No confirmation. Check Tau before trying again; nothing was resent.";
-    if (source.closest(".start-panel")) document.querySelector("#start-notice").textContent = text;
-    else toast(text, true);
+  } else if (source && source === instances) {
+    // Tau UI explains its own errors in plain text. A proxy's error page isn't worth showing.
+    const plain = ctx.response?.headers.get("Content-Type")?.startsWith("text/plain");
+    listProblem((plain && ctx.text.trim()) || "Can't reach Tau UI. The list updates when the connection returns.");
+  } else {
+    // Nothing above claimed it, so say it somewhere the reader will see.
+    const text = ctx.request?.method === "GET" ? "Could not load that. Try again." :
+      "No confirmation. Check Tau before trying again; nothing was resent.";
+    // Start-panel and worktree forms carry their own notice line.
+    const own = source?.closest?.(".start-panel form, #wt-dialog form")?.querySelector(".notice");
+    if (source && controlsBody?.contains(source)) {
+      const notice = document.createElement("p");
+      notice.className = "notice error";
+      notice.textContent = text;
+      // A panel that never loaded has nothing under the notice worth keeping.
+      if (source === controlsBody) controlsBody.replaceChildren(notice);
+      else controlsBody.prepend(notice);
+      controlsBody.scrollTop = 0;
+    } else if (own) own.replaceChildren(problemNote(text));
+    else report(text);
   }
 }
 
@@ -750,8 +801,10 @@ document.addEventListener("htmx:before:swap", event => {
 document.addEventListener("htmx:after:swap", event => {
   const target = swapTarget(event);
   if (!target) return;
-  if (target === instances) restoreInstanceGroups();
-  else if (target === feed) {
+  if (target === instances) {
+    restoreInstanceGroups();
+    listProblem();
+  } else if (target === feed) {
     // Restore before the browser paints, so reopeners never flash closed.
     const rows = reconcileRows();
     for (const key of openExecutions) {
@@ -782,6 +835,7 @@ document.addEventListener("htmx:after:swap", event => {
 });
 
 document.addEventListener("visibilitychange", () => {
+  listenForChanges(true);
   if (document.hidden) return;
   htmx.trigger(document.body, "instanceListRefresh");
   htmx.trigger(document.body, "conversationRefresh");
@@ -827,7 +881,7 @@ function openControls(tab, request) {
   selectTab(tab);
   controlsBody.innerHTML = '<p class="hint">Loading…</p>';
   if (request) request();
-  else htmx.ajax("GET", controlsURL(tab), { target: controlsBody });
+  else htmx.ajax("GET", controlsURL(tab), { source: controlsBody, target: controlsBody });
   if (!controls.open) controls.showModal();
 }
 
@@ -965,8 +1019,8 @@ const builtinCommands = [
   { name: "retry", description: "Resume an interrupted or failed run", run: () => directAction("retry") },
   { name: "new", description: "Start a new session", run: () => directAction("new") },
   { name: "resume", description: "Resume a saved session", run: () => openControls("sessions") },
-  { name: "fork", description: "Fork from a message", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=fork&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { target: controlsBody })) },
-  { name: "forget", description: "Drop messages from a picked point onward", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=forget&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { target: controlsBody })) },
+  { name: "fork", description: "Fork from a message", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=fork&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { source: controlsBody, target: controlsBody })) },
+  { name: "forget", description: "Drop messages from a picked point onward", run: () => openControls("session", () => htmx.ajax("GET", `${location.pathname}/controls/pick?kind=forget&session=${encodeURIComponent(composer.elements.session.value)}${projectQuery()}`, { source: controlsBody, target: controlsBody })) },
   { name: "name", description: "Name this session", args: true, run: text => text ? directAction("name", text) : openControls("session") },
   { name: "instance-name", description: "Name this instance", args: true, run: text => text ? directAction("instance_name", text) : openControls("session") },
   { name: "copy", description: "Copy the last reply", run: () => { const b = document.createElement("button"); b.dataset.copyReply = `${location.pathname}/last-reply`; copyLastReply(b).then(() => { const copied = b.textContent === "Copied"; toast(copied ? "Copied the last reply." : "Couldn't copy the last reply.", !copied); }); } },

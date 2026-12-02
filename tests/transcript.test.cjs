@@ -209,3 +209,41 @@ test("the image viewer opens, zooms only oversized images, and closes on the bac
   click(image);
   assert.equal(classes.has("zoomed"), false, "an image that fits has nothing to zoom");
 });
+
+test("a row that rolls out of the feed has its Show full content button wired again", () => {
+  const button = {};
+  const row = (id, buttons = []) => ({
+    dataset: { entry: id }, matches: () => false, hasAttribute: () => false,
+    querySelectorAll: selector => selector === ".show-full" ? buttons : [],
+  });
+  const first = row("entry:1", [button]);
+  const second = row("entry:2");
+  const third = row("entry:3");
+  let rows = [first, second];
+  const archived = [];
+  const processed = [];
+  const handlers = {};
+  const feed = { querySelectorAll: () => rows };
+  const context = {
+    document: {
+      activeElement: { matches: () => false, closest: () => null },
+      querySelector: selector => ({
+        "#feed": feed,
+        "#scroll-feed": { addEventListener() {}, querySelectorAll: selector => selector === "[data-entry]" ? [...archived, ...rows] : [], getBoundingClientRect: () => ({ top: 0 }) },
+        "#recent": { append: (...kept) => archived.push(...kept) },
+      })[selector] ?? null,
+      body: { addEventListener() {} },
+      addEventListener: (event, handler) => handlers[event] = handler,
+    },
+    location: { pathname: "/worker/w" },
+    EventSource: class { addEventListener() {} close() {} },
+    htmx: { process: (elt, force) => processed.push([elt, force]) },
+  };
+  runInNewContext(script, context);
+  handlers["htmx:before:swap"]({ detail: { ctx: { target: feed, text: "the next window" } }, preventDefault() {} });
+  rows = [second, third];
+  runInNewContext("reconcileRows()", context);
+  assert.deepEqual(archived, [first]);
+  // htmx only wires the button again when it is forced to, one button at a time.
+  assert.deepEqual(processed, [[button, true]]);
+});
