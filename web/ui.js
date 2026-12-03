@@ -1201,8 +1201,9 @@ document.body.addEventListener("click", event => {
 document.body.addEventListener("change", event => {
   const select = event.target;
   if (select?.id === "wt-select" && select.value === "") {
-    // "New worktree…" isn't a directory; put the choice back and open the dialog.
-    select.selectedIndex = 0;
+    // "New worktree…" isn't a directory; put the starting choice back and
+    // open the dialog.
+    select.selectedIndex = Math.max(0, [...select.options].findIndex(o => o.defaultSelected));
     document.getElementById("wt-dialog")?.showModal();
   }
 });

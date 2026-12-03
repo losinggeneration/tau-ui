@@ -245,6 +245,7 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 	if pid := r.URL.Query().Get("project"); pid != "" {
 		if p, ok := a.projects.get(pid); ok {
 			v.Project = &p
+			v.Start = a.startPanel(p)
 		}
 	}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
@@ -272,6 +273,9 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 		v.Registry.Error, v.Feed.Error = err.Error(), err.Error()
 	}
 	v.Feed.ID, v.Feed.Session = v.ID, v.Session
+	if v.Project != nil {
+		v.Start.selectFor(v.Project.Path, v.CWD)
+	}
 	render(w, "page", v)
 }
 

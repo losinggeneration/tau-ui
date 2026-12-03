@@ -632,7 +632,7 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 		Project:  &project{ID: "abc", Name: "Alpha", Path: "/tmp/alpha"},
 		Start: &startPanelView{
 			Worktrees: wts, HasMain: true, Git: true,
-			Suggest: "/tmp/alpha.branches",
+			Suggest: "/tmp/alpha.branches", Selected: "/tmp/alpha",
 		},
 	}
 	if err := pages.ExecuteTemplate(&out, "page", v); err != nil {
@@ -657,6 +657,18 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 	if strings.Contains(got, `name="cwd" value="/tmp/alpha"`) {
 		t.Errorf("worktree panel kept the hidden directory input:\n%s", got)
 	}
+
+	// A conversation in a worktree starts the select on that worktree.
+	out.Reset()
+	v.Start.Selected = "/tmp/gh"
+	if err := pages.ExecuteTemplate(&out, "page", v); err != nil {
+		t.Fatal(err)
+	}
+	got = out.String()
+	if !strings.Contains(got, `value="/tmp/gh" selected>Worktree gh-pages`) || strings.Contains(got, `value="/tmp/alpha" selected`) {
+		t.Errorf("select doesn't start on the conversation's worktree:\n%s", got)
+	}
+	v.Start.Selected = "/tmp/alpha"
 
 	// A git project without worktrees keeps the plain button and offers creation.
 	out.Reset()
@@ -686,5 +698,57 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 	}
 	if !strings.Contains(got, `name="cwd" value="/tmp/alpha"`) || !strings.Contains(got, "Start instance in Alpha") {
 		t.Errorf("non-git project lost the plain panel:\n%s", got)
+	}
+}
+
+func TestStartPanelSelectFor(t *testing.T) {
+	wts := []worktree{{Path: "/tmp/alpha/.worktrees/nested"}, {Path: "/tmp/gh"}}
+	for _, tc := range []struct {
+		cwd, want string
+		hasMain   bool
+	}{
+		{"", "/tmp/alpha", true},
+		{"/tmp/alpha/sub", "/tmp/alpha", true},
+		{"/tmp/gh", "/tmp/gh", true},
+		{"/tmp/gh/src/", "/tmp/gh", true},
+		{"/tmp/alpha/.worktrees/nested/x", "/tmp/alpha/.worktrees/nested", true}, // deepest wins
+		{"/elsewhere", "/tmp/alpha", true},
+		{"/tmp/alpha", "", false}, // a bare container has no main option
+	} {
+		s := &startPanelView{Worktrees: wts, HasMain: tc.hasMain}
+		if tc.hasMain {
+			s.Selected = "/tmp/alpha"
+		}
+		s.selectFor("/tmp/alpha", tc.cwd)
+		if s.Selected != tc.want {
+			t.Errorf("selectFor(%q) = %q, want %q", tc.cwd, s.Selected, tc.want)
+		}
+	}
+	var nilPanel *startPanelView
+	nilPanel.selectFor("/tmp/alpha", "/tmp/alpha") // a non-git project has no panel
+}
+
+// A conversation opened inside a project keeps the worktree select and the
+// create action, not just the plain start button.
+func TestConversationKeepsWorktreePanel(t *testing.T) {
+	needGit(t)
+	h, post, _, dir, state := worktreeTestApp(t)
+	proj := filepath.Join(dir, "proj")
+	initRepo(t, proj)
+	addWorktree(t, proj, filepath.Join(dir, "proj.branches", "feat"))
+	if w := post("/projects", url.Values{"path": {proj}}); w.Code != http.StatusOK {
+		t.Fatalf("add project: %d %s", w.Code, w.Body.String())
+	}
+	id := projectIDByPath(t, storedProjects(t, state), proj)
+
+	r := httptest.NewRequest(http.MethodGet, "/worker/worker?project="+id, nil)
+	r.SetBasicAuth("tau", "test-password")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	got := w.Body.String()
+	for _, want := range []string{`id="wt-select"`, "Worktree feat", `data-open-wt-dialog`, `id="wt-dialog"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("conversation page is missing %q:\n%s", want, got)
+		}
 	}
 }

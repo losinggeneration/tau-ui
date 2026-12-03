@@ -303,6 +303,31 @@ type startPanelView struct {
 	// Git marks a repository this panel can create worktrees in.
 	Git     bool
 	Suggest string // default parent directory for a new worktree
+	// Selected is the directory the select starts on: the open
+	// conversation's worktree, or the main checkout.
+	Selected string
+}
+
+// selectFor starts the select on the worktree holding cwd, the deepest one
+// when worktrees nest inside the main checkout. A cwd outside every option
+// keeps the default.
+func (s *startPanelView) selectFor(main, cwd string) {
+	if s == nil || cwd == "" {
+		return
+	}
+	cwd = filepath.Clean(cwd)
+	best := ""
+	if s.HasMain && under(main, cwd) {
+		best = main
+	}
+	for _, wt := range s.Worktrees {
+		if under(wt.Path, cwd) && len(wt.Path) > len(best) {
+			best = wt.Path
+		}
+	}
+	if best != "" {
+		s.Selected = best
+	}
 }
 
 // startPanel describes the worktree side of a project's start panel. nil
@@ -318,7 +343,11 @@ func (a app) startPanel(p project) *startPanelView {
 	if !info.Linked {
 		wts = worktreesOf(info.GitDir)
 	}
-	return &startPanelView{Worktrees: wts, HasMain: !info.Bare, Git: true, Suggest: suggestWorktreeDir(p, wts, info)}
+	v := &startPanelView{Worktrees: wts, HasMain: !info.Bare, Git: true, Suggest: suggestWorktreeDir(p, wts, info)}
+	if v.HasMain {
+		v.Selected = p.Path
+	}
+	return v
 }
 
 // sidebar renders the switchable part of the sidebar for htmx swaps: the
@@ -355,6 +384,9 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 			cards = projectCards(cards, *v.Project)
 		}
 		v.Registry = registryOf(cards, v.ID)
+		if v.Project != nil {
+			v.Start.selectFor(v.Project.Path, v.Registry.Current.CWD)
+		}
 		if v.Projects != nil && v.Project == nil {
 			v.Projects.Groups, v.Projects.Other = a.projectGroups(cards, "")
 		}

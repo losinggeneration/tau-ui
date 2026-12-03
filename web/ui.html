@@ -201,8 +201,8 @@
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <label for="wt-select">Start instance in</label>
       <select id="wt-select" name="cwd">
-        {{if .Start.HasMain}}<option value="{{.Project.Path}}" selected>Main worktree — {{.Project.Path}}</option>{{end}}
-        {{range .Start.Worktrees}}<option value="{{.Path}}">Worktree {{.Label}} — {{.Path}}</option>{{end}}
+        {{if .Start.HasMain}}<option value="{{.Project.Path}}"{{if eq .Start.Selected .Project.Path}} selected{{end}}>Main worktree — {{.Project.Path}}</option>{{end}}
+        {{range .Start.Worktrees}}<option value="{{.Path}}"{{if eq $.Start.Selected .Path}} selected{{end}}>Worktree {{.Label}} — {{.Path}}</option>{{end}}
         <option value="">New worktree…</option>
       </select>
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
