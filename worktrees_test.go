@@ -647,7 +647,7 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 		`<option value="">New worktree…</option>`,
 		`data-open-wt-dialog`,
 		`id="wt-dialog"`,
-		`action="/projects/abc/worktrees"`,
+		`hx-post="/projects/abc/worktrees"`,
 		`name="dir" value="/tmp/alpha.branches"`,
 	} {
 		if !strings.Contains(got, want) {

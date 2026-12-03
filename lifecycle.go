@@ -69,30 +69,32 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, scoped := a.projects.get(r.PostForm.Get("project"))
-	// opened is where a restarted or resumed instance opens: its own
-	// conversation, keeping the project scope of the card that started it.
-	opened := ""
-	if next != nil {
-		opened = "/worker/" + url.PathEscape(next.ID)
-		if scoped {
-			opened += "?project=" + url.QueryEscape(p.ID)
-		}
-	}
 	switch {
 	case op == "resume":
 		// Resuming is about the instance it starts, so open that one, not
-		// the conversation the card was clicked from.
+		// the conversation the card was clicked from. It keeps the project
+		// scope of the card that started it.
+		opened := ""
+		if next != nil {
+			opened = "/worker/" + url.PathEscape(next.ID)
+			if scoped {
+				opened += "?project=" + url.QueryEscape(p.ID)
+			}
+		}
 		w.Header().Set("HX-Redirect", opened)
-	case r.PostForm.Get("active") == id:
-		// A card in a project's list keeps the sidebar on that project.
+	case op == "stop" && r.PostForm.Get("active") == id:
+		// The open conversation is gone. A card in a project's list keeps
+		// the sidebar on that project.
 		location := "/"
 		if scoped {
 			location = "/projects/" + url.PathEscape(p.ID)
 		}
-		if op == "restart" {
-			location = opened
-		}
 		w.Header().Set("HX-Redirect", location)
+	case r.PostForm.Get("active") == id:
+		// The page restarted the conversation it shows. Its next poll finds
+		// the replacement and the page moves there in place, as other tabs
+		// do, so the draft and unsent attachments stay.
+		w.Header().Set("HX-Trigger", "instanceListRefresh, conversationRefresh")
 	default:
 		// Keep the current conversation (and its unsent attachments) in place.
 		w.Header().Set("HX-Trigger", "instanceListRefresh")

@@ -71,8 +71,7 @@ function harness() {
     "#progress-live": live,
     "#progress-count": {textContent: ""},
     "#progress-label": {textContent: ""},
-    "#queue-panel": {hidden: false, querySelector: () => null},
-    "#queue-items": {innerHTML: "", addEventListener() {}},
+    "#queue-panel": {hidden: false, querySelector: () => null, addEventListener() {}},
   };
   const body = {addEventListener(name, handler) { (handlers[name] ??= []).push(handler); }};
   const document = {

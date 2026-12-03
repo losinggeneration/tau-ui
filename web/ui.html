@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","extensions":"sse","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
+  <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","extensions":"sse","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open","style"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
   <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
@@ -45,7 +45,7 @@
             <div class="messages" id="recent"></div>
           </div>
           {{/* A poll sends back the cursor of the snapshot the page shows. The answer then only appends new rows and morphs the ones that changed, so the rest stay as the reader left them. */}}
-          <div id="feed" hx-get="/worker/{{.ID}}/feed?session={{.Session}}" hx-include="#feed-cursor" hx-trigger="every 30s, conversationRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
+          <div id="feed" hx-get="/worker/{{.ID}}/feed" hx-include="#feed-cursor, #prompt-form [name=session]" hx-trigger="every 30s, conversationRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
             {{template "feed" .Feed}}
           </div>
         </div>
@@ -60,7 +60,7 @@
           <ul id="toast-list" class="toast-stack" aria-label="Notifications" aria-live="polite" aria-relevant="additions"></ul>
         </div>
         {{template "queue-panel" .Feed}}
-        <form id="prompt-form" class="mutation" method="post" enctype="multipart/form-data" hx-encoding="multipart/form-data" action="/worker/{{.ID}}/prompt" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .attachment-controls" hx-config="timeout:10m">
+        <form id="prompt-form" class="mutation" method="post" hx-encoding="multipart/form-data" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .attachment-controls" hx-config="timeout:10m">
           <input type="hidden" name="session" value="{{.Session}}">
           <ul id="palette" class="command-palette" role="listbox" aria-label="Commands" hidden></ul>
           <label for="prompt" class="sr-only">Message Tau</label>
@@ -97,7 +97,7 @@
           <button type="button" role="tab" data-tab="sessions" aria-selected="false">History</button>
           <button type="button" role="tab" data-tab="tools" aria-selected="false">Tools</button>
         </nav>
-        <div class="sheet-body" id="controls-body" role="tabpanel" aria-live="polite"><p class="hint">Loading…</p></div>
+        <div class="sheet-body" id="controls-body" hx-target:inherited="#controls-body" hx-swap:inherited="innerMorph" role="tabpanel" aria-live="polite"><p class="hint">Loading…</p></div>
       </dialog>
       <dialog id="queue-editor" aria-labelledby="queue-editor-title"><div id="queue-editor-body"></div></dialog>
       <dialog id="image-viewer" aria-label="Image viewer">
@@ -127,7 +127,7 @@
   {{if .Path}}<button type="button" class="primary" data-project-path="{{.Path}}">Use this folder</button>{{end}}
 </div>
 {{if .Path}}
-<form class="project-dir-search" method="get" action="/project-dirs" hx-get="/project-dirs" role="search">
+<form class="project-dir-search" hx-get="/project-dirs" role="search">
   <input type="hidden" name="dir" value="{{.Dir}}">
   <label for="project-dir-query">Search by folder name</label>
   <div class="project-dir-search-row">
@@ -156,7 +156,7 @@
 {{end}}
 
 {{define "instances"}}
-{{if and .Live .Current.ID}}<title>{{.Current.DisplayName}} · Tau UI</title><h1 id="workspace-name" hx-swap-oob="true">{{.Current.DisplayName}}</h1>{{end}}
+{{if and .Live .Current.ID}}<title>{{.Current.DisplayName}} · Tau UI</title><h1 id="workspace-name" hx-swap-oob="outerMorph">{{.Current.DisplayName}}</h1>{{end}}
 {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
   {{if .NoneRunning}}<div class="instance-lane"><p class="hint">No running instances. Start one in a project directory.</p></div>{{end}}
   {{range .Groups}}
@@ -178,13 +178,13 @@
 {{define "sidebar-body"}}
 <div id="sidebar-view">
   <div class="sidebar-heading">
-    <nav class="sidebar-views" aria-label="Sidebar views">
+    <nav class="sidebar-views" aria-label="Sidebar views" hx-target:inherited="#sidebar-view" hx-swap:inherited="outerHTML">
     {{if .Project}}
-    <a href="/" hx-get="/sidebar{{if .ID}}?active={{.ID}}{{end}}" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML" aria-current="true">Projects</a>
+    <a href="/" hx-get="/sidebar{{if .ID}}?active={{.ID}}{{end}}">Instances</a><a href="/projects" hx-get="/sidebar?view=projects" aria-current="true">Projects</a>
     {{else if .Projects}}
-    <a href="/" hx-get="/sidebar" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><span aria-current="page">Projects</span>
+    <a href="/" hx-get="/sidebar">Instances</a><span aria-current="page">Projects</span>
     {{else}}
-    <span aria-current="page">Instances</span><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML">Projects</a>
+    <span aria-current="page">Instances</span><a href="/projects" hx-get="/sidebar?view=projects">Projects</a>
     {{end}}
     </nav>
     {{if .Project}}<a class="sidebar-project" href="/projects/{{.Project.ID}}" title="{{.Project.Path}}">{{.Project.Name}}</a>{{end}}
@@ -197,7 +197,7 @@
   <details class="start-panel">
     <summary>Start an instance</summary>
     {{if and .Start .Start.Git .Start.Worktrees}}
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find button" class="mutation">
+    <form method="post" hx-post="/start" hx-target="#start-notice" hx-disable="find button">
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <label for="wt-select">Start instance in</label>
       <select id="wt-select" name="cwd">
@@ -209,7 +209,7 @@
       <div id="start-notice" class="notice" role="status"></div>
     </form>
     {{else}}
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find button" class="mutation">
+    <form method="post" hx-post="/start" hx-target="#start-notice" hx-disable="find button">
       <input type="hidden" name="cwd" value="{{.Project.Path}}">
       <input type="hidden" name="project" value="{{.Project.ID}}">
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
@@ -217,11 +217,11 @@
     </form>
     {{end}}
     {{if and .Start .Start.Git}}
-    <form method="post" action="">
+    <form>
       <button type="button" class="quiet" data-open-wt-dialog>Create worktree</button>
     </form>
     {{end}}
-    <form method="post" action="/projects/{{.Project.ID}}/remove" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disable="find button">
+    <form method="post" hx-post="/projects/{{.Project.ID}}/remove" hx-confirm="Remove project {{.Project.Name}}? The instances keep running; only this grouping goes away." hx-target="#start-notice" hx-disable="find button">
       <button type="submit" class="quiet">Remove project</button>
     </form>
   </details>
@@ -231,7 +231,7 @@
       <h2 id="wt-dialog-title">New worktree for {{.Project.Name}}</h2>
       <button type="button" class="quiet" data-close-wt-dialog>Cancel</button>
     </header>
-    <form method="post" action="/projects/{{.Project.ID}}/worktrees" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disable="find button" class="mutation">
+    <form method="post" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disable="find button">
       <label for="wt-name">Worktree name
         <input id="wt-name" name="name" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" required>
       </label>
@@ -248,7 +248,7 @@
   {{else if .Projects}}
   <details class="start-panel">
     <summary>Add a project</summary>
-    <form method="post" action="/projects" hx-post="/projects" hx-target="#add-project-notice" hx-disable="find #browse-project-path, find button[type=submit]" class="mutation">
+    <form method="post" hx-post="/projects" hx-target="#add-project-notice" hx-disable="find #browse-project-path, find button[type=submit]">
       <label for="project-name">Name</label>
       <input id="project-name" name="name" placeholder="Defaults to the folder's name" maxlength="64" autocomplete="off">
       <label for="project-path">Directory on the Tau host</label>
@@ -261,7 +261,7 @@
   {{else}}
   <details class="start-panel">
     <summary>Start an instance</summary>
-    <form method="post" action="/start" hx-post="/start" hx-target="#start-notice" hx-disable="find #browse-project, find button[type=submit]" class="mutation">
+    <form method="post" hx-post="/start" hx-target="#start-notice" hx-disable="find #browse-project, find button[type=submit]">
       <label for="directory">Project directory on the Tau host</label>
       <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
       <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace">Browse folders</button>
@@ -373,7 +373,7 @@
     {{$requestID := requestID $.Session .ID}}
     <article class="request" id="{{$requestID}}" hx-morph-skip>
       <h3>{{linkify .Title}}</h3>{{if .Message}}<p>{{linkify .Message}}</p>{{end}}
-      <form class="mutation" method="post" action="/worker/{{$.ID}}/answer" hx-post="/worker/{{$.ID}}/answer" hx-target="#notice" hx-disable="find fieldset">
+      <form class="mutation" method="post" hx-post="/worker/{{$.ID}}/answer" hx-target="#notice" hx-disable="find fieldset">
         <input type="hidden" name="request" value="{{.ID}}">
         <input type="hidden" name="method" value="{{.Method}}">
         <fieldset class="actions" aria-label="Answer request">
@@ -445,16 +445,17 @@
 {{define "queue-panel"}}
 <details id="queue-panel" class="queue-panel mutation" {{if not (or .Queue.Total .Queue.Paused)}}hidden{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
   <summary>Queued messages <span id="queue-count" class="badge">{{.Queue.Total}}</span> <span id="queue-paused" class="badge" {{if not .Queue.Paused}}hidden{{end}}>Paused</span></summary>
-  <div id="queue-items">{{template "queue-items" .Queue}}</div>
+  <div id="queue-items" hx-include:inherited="#prompt-form [name=session]" hx-sync:inherited="#queue-panel:drop">{{template "queue-items" .}}</div>
 </details>
 {{end}}
 
 {{define "queue-items"}}
+{{with .Queue}}
 {{if or .Paused (gt .EditableCount 1)}}
 <div class="queue-toolbar">
   {{if .Paused}}<span>{{if and .SteeringPaused .FollowUpPaused}}Queue paused{{else if .SteeringPaused}}Steering paused{{else}}Follow-ups paused{{end}}</span>
-  <button type="button" class="quiet" data-queue-resume>Resume</button>{{end}}
-  {{if gt .EditableCount 1}}<button type="button" class="quiet" data-queue-edit="">Edit all</button>{{end}}
+  <button type="button" class="quiet" hx-post="/worker/{{$.ID}}/queue/resume" hx-target="#notice" data-queue-resume>Resume</button>{{end}}
+  {{if gt .EditableCount 1}}<button type="button" class="quiet" hx-post="/worker/{{$.ID}}/queue/pause" hx-target="#queue-editor-body">Edit all</button>{{end}}
 </div>
 {{end}}
 {{if .Items}}
@@ -462,12 +463,13 @@
   {{range .Items}}
   <li id="queued-{{.ID}}">
     <div><p class="eyebrow">{{if eq .Kind "steer"}}Steering{{else}}Follow-up{{end}}</p><p class="queue-preview">{{or .Text "Message with no text"}}</p></div>
-    {{if .Editable}}<button type="button" class="quiet" data-queue-edit="{{.ID}}">Edit</button>{{end}}
+    {{if .Editable}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/pause" hx-target="#queue-editor-body">Edit</button>{{end}}
   </li>
   {{end}}
 </ul>
 {{end}}
 {{if gt .Total (len .Items)}}<p class="queue-limits">{{if ne .Items nil}}Only part of the queue fits here.{{else}}Waiting: {{.FollowUp}} follow-up, {{.Steering}} steering. Update Tau to view and edit the messages.{{end}}</p>{{end}}
+{{end}}
 {{end}}
 
 {{define "message"}}
@@ -542,10 +544,10 @@
 
 
 {{/* Plugins' status lines, as a terminal shows them under its prompt. */}}
-{{define "plugin-status"}}<p id="plugin-status" class="plugin-status" aria-label="Plugin status" {{if .OOB}}hx-swap-oob="true"{{end}} {{if not .Statuses}}hidden{{end}}>{{range .Statuses}}<span>{{.}}</span>{{end}}</p>{{end}}
+{{define "plugin-status"}}<p id="plugin-status" class="plugin-status" aria-label="Plugin status" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Statuses}}hidden{{end}}>{{range .Statuses}}<span>{{.}}</span>{{end}}</p>{{end}}
 
 {{define "session-chip"}}
-<button type="button" id="session-chip" class="session-chip" data-open="model" aria-label="Model and session controls" {{if .OOB}}hx-swap-oob="true"{{end}} {{if not .Model}}hidden{{end}}>
+<button type="button" id="session-chip" class="session-chip" data-open="model" aria-label="Model and session controls" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Model}}hidden{{end}}>
   <span class="chip-model">{{.ModelShort}}</span>
   {{if and .Thinking (ne .Thinking "off")}}<span class="chip-thinking"><span class="chip-sep" aria-hidden="true">·</span> {{.Thinking}}</span>{{end}}
   <span class="context-meter" data-level="{{.ContextLevel}}" title="Context {{printf "%.0f" .ContextPct}}% used"><span data-used="{{printf "%.0f" .ContextPct}}"></span></span>
@@ -576,14 +578,14 @@
 {{end}}
 
 <h3 class="group-title">Instance name</h3>
-<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button">
+<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-disable="find button">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="instance_name">
   <input name="value" aria-label="Instance name" placeholder="Name this instance" value="{{.InstanceName}}" autocomplete="off">
   <button class="quiet">Save</button>
 </form>
 
 <h3 class="group-title">Session name</h3>
-<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button">
+<form class="inline-form" hx-post="/worker/{{.ID}}/controls" hx-disable="find button">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="name">
   <input name="value" aria-label="Session name" placeholder="Name this session" value="{{.State.Name}}" autocomplete="off">
   <button class="quiet">Save</button>
@@ -591,13 +593,13 @@
 
 <h3 class="group-title">Behavior</h3>
 {{if .Stats}}
-<form hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-trigger="change">
+<form hx-post="/worker/{{.ID}}/controls" hx-trigger="change">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="auto_compaction">
   <label class="toggle-row"><span><span class="row-title">Auto-compact</span><span class="row-hint">Compact when the context is nearly full</span></span><input type="checkbox" class="switch" name="enabled" {{if .Stats.AutoCompaction}}checked{{end}}></label>
 </form>
 {{end}}
 {{if .State.RetryKnown}}
-<form hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-trigger="change">
+<form hx-post="/worker/{{.ID}}/controls" hx-trigger="change">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="auto_retry">
   <label class="toggle-row"><span><span class="row-title">Auto-retry</span><span class="row-hint">Retry failed model requests</span></span><input type="checkbox" class="switch" name="enabled" {{if .State.RetryOn}}checked{{end}}></label>
 </form>
@@ -609,7 +611,7 @@
 <h3 class="group-title">Actions</h3>
 <details class="compact-form">
   <summary class="button">Compact history</summary>
-  <form hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body" hx-disable="find button" hx-config="timeout:11m">
+  <form hx-post="/worker/{{.ID}}/controls" hx-disable="find button" hx-config="timeout:11m">
     {{template "control-hidden" .}}<input type="hidden" name="action" value="compact">
     <label for="compact-notes">Instructions for the summary (optional)</label>
     <textarea id="compact-notes" name="value" rows="2"></textarea>
@@ -620,8 +622,8 @@
   {{template "control-button" (controlButton . "retry" "" "Retry last run" "")}}
   <button type="button" data-copy-reply="/worker/{{.ID}}/last-reply">Copy last reply</button>
   <a class="button" href="/worker/{{.ID}}/export" download>Export HTML</a>
-  <button type="button" hx-get="/worker/{{.ID}}/controls/pick?kind=fork&amp;session={{.Session}}" hx-target="#controls-body">Fork from…</button>
-  <button type="button" hx-get="/worker/{{.ID}}/controls/pick?kind=forget&amp;session={{.Session}}" hx-target="#controls-body">Forget from…</button>
+  <button type="button" hx-get="/worker/{{.ID}}/controls/pick?kind=fork&amp;session={{.Session}}">Fork from…</button>
+  <button type="button" hx-get="/worker/{{.ID}}/controls/pick?kind=forget&amp;session={{.Session}}">Forget from…</button>
   {{template "control-button" (controlButton . "reload" "" "Reload plugins" "")}}
   {{template "control-button" (controlButton . "new" "" "New session" "")}}
 </div>
@@ -630,7 +632,7 @@
 
 {{define "queue-mode"}}
 {{if .Value}}
-<form hx-post="/worker/{{.View.ID}}/controls" hx-target="#controls-body" hx-trigger="change">
+<form hx-post="/worker/{{.View.ID}}/controls" hx-trigger="change">
   {{template "control-hidden" .View}}<input type="hidden" name="action" value="{{.Action}}">
   <label class="select-row"><span><span class="row-title">{{.Title}}</span><span class="row-hint">{{.Hint}}</span></span>
     <select name="value"><option value="one-at-a-time" {{if eq .Value "one-at-a-time"}}selected{{end}}>One at a time</option><option value="all" {{if eq .Value "all"}}selected{{end}}>All at once</option></select></label>
@@ -639,7 +641,7 @@
 {{end}}
 
 {{define "control-button"}}
-<form hx-post="/worker/{{.View.ID}}/controls" hx-target="#controls-body" hx-disable="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
+<form hx-post="/worker/{{.View.ID}}/controls" hx-disable="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
   {{template "control-hidden" .View}}<input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="value" value="{{.Value}}">
   <button class="{{.Class}}">{{.Label}}</button>
 </form>
@@ -650,7 +652,7 @@
 <h3 class="group-title" id="thinking-label">Thinking level</h3>
 {{if .NoThinking}}<p class="hint">This model doesn't support thinking levels.</p>
 {{else}}
-<form class="segmented" role="radiogroup" aria-labelledby="thinking-label" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body">
+<form class="segmented" role="radiogroup" aria-labelledby="thinking-label" hx-post="/worker/{{.ID}}/controls">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="thinking">
   {{range .Levels}}<button name="value" value="{{.}}" role="radio" aria-checked="{{eq . $.State.ThinkingLevel}}">{{.}}</button>{{end}}
 </form>
@@ -665,7 +667,7 @@
 </div>
 {{end}}
 </div>
-<form id="model-list" class="option-list" role="radiogroup" aria-label="Models" hx-post="/worker/{{.ID}}/controls" hx-target="#controls-body">
+<form id="model-list" class="option-list" role="radiogroup" aria-label="Models" hx-post="/worker/{{.ID}}/controls">
   {{template "control-hidden" .}}<input type="hidden" name="action" value="model">
   {{range .Models}}
   <button class="option" name="value" value="{{.Key}}" role="radio" aria-checked="{{eq .Key $.State.Model}}" {{if .Scoped}}data-scoped{{end}}>
@@ -682,7 +684,7 @@
 <input type="search" class="search" data-filter-list="#session-list" placeholder="Search saved sessions" aria-label="Search saved sessions">
 <ul id="session-list" class="card-list">
   {{range .Sessions}}
-  <li class="session-row">
+  <li class="session-row" id="saved-{{.ID}}">
     <details>
       <summary><span><span class="row-title">{{if .Pinned}}📌 {{end}}{{or .Name "Untitled session"}}</span><span class="row-hint">{{.When}} · {{.MessageCount}} messages{{if eq .ID $.State.SessionID}} · current{{end}}</span></span><span class="chevron" aria-hidden="true"></span></summary>
       <div class="session-actions">
@@ -708,7 +710,7 @@
     <span class="card-actions">
       {{if eq .Status "needs-auth"}}{{template "control-button" (controlButton $ "mcp_sign_in" .Name "Sign in" "")}}{{end}}
       {{if eq .Status "failed" "closed"}}{{template "control-button" (controlButton $ "mcp_reconnect" .Name "Reconnect" "")}}{{end}}
-      <form hx-post="/worker/{{$.ID}}/controls" hx-target="#controls-body" hx-trigger="change">
+      <form hx-post="/worker/{{$.ID}}/controls" hx-trigger="change">
         {{template "control-hidden" $}}<input type="hidden" name="action" value="mcp_toggle"><input type="hidden" name="value" value="{{.Name}}">
         <input type="checkbox" class="switch" name="enabled" aria-label="Enable {{.Name}}" {{if ne .Status "disabled"}}checked{{end}}>
       </form>
@@ -724,7 +726,7 @@
   {{range .Plugins}}
   <li class="card-row">
     <span><span class="row-title">{{.Name}}</span><span class="row-hint">{{if .Loaded}}Loaded{{else if .Enabled}}Enabled, not loaded{{else}}Disabled{{end}}</span></span>
-    <form hx-post="/worker/{{$.ID}}/controls" hx-target="#controls-body" hx-trigger="change">
+    <form hx-post="/worker/{{$.ID}}/controls" hx-trigger="change">
       {{template "control-hidden" $}}<input type="hidden" name="action" value="plugin_toggle"><input type="hidden" name="value" value="{{.Name}}">
       <input type="checkbox" class="switch" name="enabled" aria-label="Enable {{.Name}}" {{if .Enabled}}checked{{end}}>
     </form>
@@ -738,7 +740,7 @@
 
 {{define "controls-pick"}}
 <div data-panel="session">
-<button type="button" class="quiet back-link" hx-get="/worker/{{.ID}}/controls?tab=session&amp;session={{.Session}}{{if .Project}}&amp;project={{.Project}}{{end}}" hx-target="#controls-body">‹ Back</button>
+<button type="button" class="quiet back-link" hx-get="/worker/{{.ID}}/controls?tab=session&amp;session={{.Session}}{{if .Project}}&amp;project={{.Project}}{{end}}">‹ Back</button>
 <h3 class="group-title">{{if eq .Pick "fork"}}Fork from a message{{else}}Forget from a message{{end}}</h3>
 <p class="hint">{{if eq .Pick "fork"}}Start a new session that branches at the message you choose.{{else}}Remove the message you choose and everything after it from this session.{{end}}</p>
 <ul class="card-list">

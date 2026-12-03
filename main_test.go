@@ -292,6 +292,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/", `hx-get="/project-dirs"`},
 		// The list morphs: cards keep their identity and hold still mid-request.
 		{"/", `hx-swap="innerMorph"`},
+		// The feed's address stays put; the cursor and the session ride along.
+		{"/worker/worker", `hx-get="/worker/worker/feed" hx-include="#feed-cursor, #prompt-form [name=session]"`},
+		// The controls morph, so a toggle leaves the rest of the panel alone.
+		{"/worker/worker", `id="controls-body" hx-target:inherited="#controls-body" hx-swap:inherited="innerMorph"`},
 		{"/", `.instance-card:has(.htmx-request)`},
 		{"/instances", `class="instance-card" id="card-worker"`},
 		{"/project-dirs", `hx-get="/project-dirs?dir=` + url.QueryEscape(projectName) + `"`},
@@ -419,7 +423,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Fatalf("dismissed limit should sit in Waiting below Working: %s", list)
 	}
 	w := request(http.MethodGet, "/worker/worker", true, "", nil)
-	for _, want := range []string{"<strong>Bold</strong>", `class="chroma"`, "Partial reply", "Approve changes", "notes.txt", "Reading lines", "Queued messages", "A pending follow-up", `data-queue-edit="queued-1"`} {
+	for _, want := range []string{"<strong>Bold</strong>", `class="chroma"`, "Partial reply", "Approve changes", "notes.txt", "Reading lines", "Queued messages", "A pending follow-up", `name="id" value="queued-1" hx-post="/worker/worker/queue/pause"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("conversation missing %q", want)
 		}
@@ -574,7 +578,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	queueJSON.Store(new(defaultQueue))
 	for _, check := range []struct{ path, want, absent string }{
 		{"/worker/worker", `id="session-chip"`, ""},
-		{"/worker/worker/feed?session=session", `hx-swap-oob="true"`, ""},
+		{"/worker/worker/feed?session=session", `aria-label="Model and session controls" hx-swap-oob="outerMorph"`, `hx-swap-oob="true"`},
 		{"/worker/worker", `<details id="queue-panel" class="queue-panel mutation" >`, `hx-swap-oob="outerMorph"`},
 		{"/worker/worker/feed?session=session", `<details id="queue-panel" class="queue-panel mutation"  hx-swap-oob="outerMorph">`, `id="queue-update"`},
 		{"/worker/worker/feed?session=session", `<li id="queued-queued-1">`, ""},
@@ -773,21 +777,22 @@ func TestHTTPToCoordinator(t *testing.T) {
 		if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != "" || w.Header().Get("HX-Trigger") != "instanceListRefresh" {
 			t.Fatalf("%s should refresh the list without leaving the current conversation: %s", op, w.Body.String())
 		}
-		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"worker"}})
-		want := "/"
+		// Stopping the open conversation leaves it. Restarting it keeps the
+		// page, which follows the replacement from its next poll.
+		redirect, trigger := "/", ""
 		if op == "restart" {
-			want = "/worker/restarted"
+			redirect, trigger = "", "instanceListRefresh, conversationRefresh"
 		}
-		if w.Header().Get("HX-Redirect") != want {
-			t.Fatalf("%s: %s", op, w.Body.String())
+		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"worker"}})
+		if w.Header().Get("HX-Redirect") != redirect || w.Header().Get("HX-Trigger") != trigger {
+			t.Fatalf("%s: redirect %q, trigger %q, %s", op, w.Header().Get("HX-Redirect"), w.Header().Get("HX-Trigger"), w.Body.String())
 		}
 		w = request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {op}, "session": {"session"}, "active": {"worker"}, "project": {"pj"}})
-		want = "/projects/pj"
-		if op == "restart" {
-			want = "/worker/restarted?project=pj"
+		if op == "stop" {
+			redirect = "/projects/pj"
 		}
-		if w.Header().Get("HX-Redirect") != want {
-			t.Fatalf("%s from a project should keep its scope: %q %s", op, w.Header().Get("HX-Redirect"), w.Body.String())
+		if w.Header().Get("HX-Redirect") != redirect || w.Header().Get("HX-Trigger") != trigger {
+			t.Fatalf("%s from a project should keep its scope: redirect %q, trigger %q, %s", op, w.Header().Get("HX-Redirect"), w.Header().Get("HX-Trigger"), w.Body.String())
 		}
 	}
 	w = request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}})

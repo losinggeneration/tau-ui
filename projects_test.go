@@ -210,7 +210,7 @@ func TestProjectTemplates(t *testing.T) {
 }
 
 func TestProjectPageShell(t *testing.T) {
-	const instancesToggle = `<span aria-current="page">Instances</span><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML">Projects</a>`
+	const instancesToggle = `<span aria-current="page">Instances</span><a href="/projects" hx-get="/sidebar?view=projects">Projects</a>`
 	var out strings.Builder
 	v := pageView{Projects: &projectsView{}}
 	if err := pages.ExecuteTemplate(&out, "page", v); err != nil {
@@ -219,7 +219,8 @@ func TestProjectPageShell(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		`<div id="sidebar-view">`,
-		`<a href="/" hx-get="/sidebar" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><span aria-current="page">Projects</span>`,
+		`<nav class="sidebar-views" aria-label="Sidebar views" hx-target:inherited="#sidebar-view" hx-swap:inherited="outerHTML">`,
+		`<a href="/" hx-get="/sidebar">Instances</a><span aria-current="page">Projects</span>`,
 		`hx-get="/projects/list"`, `hx-target="#add-project-notice"`, `id="project-path"`,
 		`data-browse="#project-path"`,
 	} {
@@ -240,7 +241,7 @@ func TestProjectPageShell(t *testing.T) {
 	}
 	got = out.String()
 	for _, want := range []string{
-		`<a href="/" hx-get="/sidebar" hx-target="#sidebar-view" hx-swap="outerHTML">Instances</a><a href="/projects" hx-get="/sidebar?view=projects" hx-target="#sidebar-view" hx-swap="outerHTML" aria-current="true">Projects</a>`,
+		`<a href="/" hx-get="/sidebar">Instances</a><a href="/projects" hx-get="/sidebar?view=projects" aria-current="true">Projects</a>`,
 		`class="sidebar-project" href="/projects/abc"`, `>Alpha</a>`,
 		`hx-get="/projects/abc/list?active="`, `name="cwd" value="/tmp/alpha"`,
 		`name="project" value="abc"`,

@@ -72,8 +72,19 @@ function composerHarness(text, store = new Map(), search = "") {
     }
     return prevented;
   };
-  return { controls, notice, posts, prompt, send, handlers };
+  return { controls, notice, posts, prompt, send, handlers, body: nodes["#controls-body"] };
 }
+
+test("a control Tau refused goes back to what Tau has once the panel morphs", () => {
+  const h = composerHarness("");
+  // A morph sets attributes and leaves what the reader toggled.
+  const box = { checked: true, defaultChecked: false };
+  const option = { selected: true, defaultSelected: false };
+  h.body.querySelectorAll = selector => selector === "option" ? [option] : selector.includes("checkbox") ? [box] : [];
+  h.handlers["htmx:after:swap"].forEach(handler => handler({ detail: { ctx: { target: h.body, swap: "innerMorph" } } }));
+  assert.equal(box.checked, false);
+  assert.equal(option.selected, false);
+});
 
 test("a redirected command leaves a marker, and the fresh page focuses the message box", () => {
   const store = new Map();

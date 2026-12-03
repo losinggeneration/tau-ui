@@ -9,9 +9,8 @@ const send = document.querySelector("#send");
 const attachments = document.querySelector("#attachments");
 const attachmentList = document.querySelector("#attachment-list");
 const attachmentStatus = document.querySelector("#attachment-status");
-// A feed poll morphs the queue panel in place, so these stay the same elements.
+// A feed poll morphs the queue panel in place, so this stays the same element.
 const queuePanel = document.querySelector("#queue-panel");
-const queueItems = document.querySelector("#queue-items");
 const queueEditor = document.querySelector("#queue-editor");
 const projectPicker = document.querySelector("#project-picker");
 const projectDirList = document.querySelector("#project-dir-list");
@@ -27,7 +26,6 @@ let following = true;
 let lastScrollTop = 0;
 let swappingFeed = false;
 let oldHeight;
-let queueOpening = false;
 let queueSaved = false;
 let usageWaitTimer;
 
@@ -162,10 +160,7 @@ function syncComposer() {
   if (!composer) return;
   const state = feed.firstElementChild?.dataset;
   const session = composer.elements.session;
-  if (!session.value && state?.session) {
-    session.value = state.session;
-    feed.setAttribute("hx-get", `${location.pathname}/feed?session=${encodeURIComponent(state.session)}`);
-  }
+  if (!session.value && state?.session) session.value = state.session;
   if (!draftKey && session.value) {
     draftKey = `tau-draft:${session.value}`;
     try { if (!promptBox.value) promptBox.value = sessionStorage.getItem(draftKey) ?? ""; }
@@ -195,22 +190,10 @@ function showUsageWait() {
   wait.querySelector("span").textContent = left > 0 ? `retrying in ${time}` : "retrying now";
 }
 
-// requestError reports failures, so the promise only needs to settle.
-function queueRequest(action, values, target) {
-  return htmx.ajax("POST", `${location.pathname}/queue/${action}`, {source: queuePanel, target, values}).catch(() => {});
-}
-
-queueItems?.addEventListener("click", event => {
-  const session = feed.firstElementChild.dataset.session;
-  const edit = event.target.closest("[data-queue-edit]");
-  if (edit && !queueOpening && !queueEditor.open) {
-    queueOpening = true;
-    queueRequest("pause", {session, id: edit.dataset.queueEdit}, "#queue-editor-body")
-      .finally(() => { queueOpening = false; });
-  } else if (event.target.closest("[data-queue-resume]")) {
-    queuePanel.querySelector("summary").focus({preventScroll: true});
-    queueRequest("resume", {session}, "#notice");
-  }
+// The queue's buttons post for themselves. Resume leaves the panel on the
+// next refresh, so focus moves off it first.
+queuePanel?.addEventListener("click", event => {
+  if (event.target.closest("[data-queue-resume]")) queuePanel.querySelector("summary").focus({preventScroll: true});
 });
 document.addEventListener("queueEditOpen", () => {
   queueSaved = false;
@@ -231,7 +214,11 @@ queueEditor?.addEventListener("close", () => {
   const queue = new FormData(form).getAll("resume");
   form.remove();
   // htmx sends one value per name, so the queues travel as a list.
-  if (queue.length) queueRequest("resume", {session, queue: queue.join(",")}, "#notice");
+  // requestError reports a failure, so the promise only needs to settle.
+  if (queue.length) {
+    htmx.ajax("POST", `${location.pathname}/queue/resume`, {source: queuePanel, target: "#notice", values: {session, queue: queue.join(",")}})
+      .catch(() => {});
+  }
 });
 document.addEventListener("queueEditSaved", () => {
   queueSaved = true;
@@ -413,7 +400,7 @@ function followInstance(id) {
   const to = `/worker/${encodeURIComponent(id)}`;
   if (from === to || !from.startsWith("/worker/")) return;
   const active = `?active=${from.slice("/worker/".length)}`;
-  const routes = ["hx-get", "hx-post", "action", "src", "data-commands", "data-complete", "data-copy-reply", "data-full"];
+  const routes = ["hx-get", "hx-post", "src", "data-commands", "data-complete", "data-copy-reply", "data-full"];
   // The address bar keeps the project query so the sidebar stays scoped.
   history.replaceState(null, "", to + (location.search ?? ""));
   for (const element of document.querySelectorAll(routes.map(name => `[${name}]`).join())) {
@@ -688,8 +675,8 @@ bindInstanceList();
 // Each request maps to its card's button, because htmx also reports the end
 // of a request that never started, such as a declined confirmation.
 const lifecycleRequests = new Map();
-// The compact form is replaced by its own response, so its request, not the
-// form, says when compacting is over.
+// The compact form can leave the page before its response, so its request,
+// not the form, says when compacting is over.
 let compacting = null;
 
 // Card rename asks with a native prompt, which needs no room in the card.
@@ -771,7 +758,7 @@ document.addEventListener("promptAccepted", () => {
 // A response arrived. A request that failed outright never gets here.
 document.addEventListener("htmx:after:request", event => {
   const { sourceElement: source, response } = event.detail.ctx;
-  if (response.status < 400 && source?.closest?.(".mutation") && !source.closest(".start-panel")) {
+  if (response.status < 400 && source?.closest?.(".mutation")) {
     htmx.trigger(document.body, "conversationRefresh");
   }
   // A redirected action (new, resume, fork) swaps the page for a fresh one,
@@ -1008,6 +995,10 @@ async function copyLastReply(button) {
 document.addEventListener("htmx:after:swap", event => {
   applyMeters();
   if (controlsBody && swapTarget(event) === controlsBody) {
+    // A morph sets attributes, not what the reader toggled, so a switch or a
+    // choice that a failed action left changed goes back to what Tau has.
+    for (const box of controlsBody.querySelectorAll("input[type=checkbox]")) box.checked = box.defaultChecked;
+    for (const option of controlsBody.querySelectorAll("option")) option.selected = option.defaultSelected;
     applyModelFilter();
     // Actions sit below the fold, and their result shows at the top.
     if (controlsBody.querySelector(":scope > .notice")) controlsBody.scrollTop = 0;
