@@ -744,12 +744,20 @@
 <h3 class="group-title">{{if eq .Pick "fork"}}Fork from a message{{else}}Forget from a message{{end}}</h3>
 <p class="hint">{{if eq .Pick "fork"}}Start a new session that branches at the message you choose.{{else}}Remove the message you choose and everything after it from this session.{{end}}</p>
 <ul class="card-list">
-  {{range .Entries}}
-  <li class="card-row pick-row">
-    <span><span class="row-title">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else}}Summary{{end}}</span><span class="row-hint pick-text">{{.Text}}</span></span>
-    {{template "control-button" (controlButton $ $.Pick .EntryID (pickLabel $.Pick) (pickConfirm $.Pick))}}
-  </li>
-  {{else}}<p class="hint">There are no messages to choose from.</p>{{end}}
+  {{if .Entries}}{{template "pick-rows" .}}{{else}}<p class="hint">There are no messages to choose from.</p>{{end}}
 </ul>
 </div>
+{{end}}
+
+{{define "pick-more"}}<button type="button" class="quiet" hx-get="/worker/{{.View.ID}}/controls/pick?kind={{.View.Pick}}&amp;session={{.View.Session}}&amp;before={{.Before}}{{if .View.Project}}&amp;project={{.View.Project}}{{end}}" hx-target="closest li" hx-swap="outerHTML">{{.Label}}</button>{{end}}
+
+{{define "pick-rows"}}
+{{if and .Before .Error}}<li class="pick-more"><p class="notice error" role="status">{{.Error}}</p>{{template "pick-more" (pickMore . .Before "Try again")}}</li>
+{{else if and .More .Entries}}<li class="pick-more">{{template "pick-more" (pickMore . (index .Entries 0).EntryID "Load earlier messages")}}</li>{{end}}
+{{range .Entries}}
+<li class="card-row pick-row">
+  <span><span class="row-title">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else}}Summary{{end}}</span><span class="row-hint pick-text">{{.Text}}</span></span>
+  {{template "control-button" (controlButton $ $.Pick .EntryID (pickLabel $.Pick) (pickConfirm $.Pick))}}
+</li>
+{{end}}
 {{end}}

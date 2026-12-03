@@ -595,6 +595,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/controls?tab=sessions&session=session&project=pj", `name="project" value="pj"`, ""},
 		{"/worker/worker/controls/pick?kind=fork&session=session&project=pj", "First question", ""},
 		{"/worker/worker/controls/pick?kind=fork&session=session&project=pj", `&amp;project=pj`, ""},
+		{"/worker/worker/controls/pick?kind=forget&session=session", `hx-get="/worker/worker/controls/pick?kind=forget&amp;session=session&amp;before=e1"`, "Older answer"},
+		{"/worker/worker/controls/pick?kind=forget&session=session&before=e1", "Older answer", "Load earlier messages"},
+		{"/worker/worker/controls/pick?kind=forget&session=session&before=e1", `value="e0"`, "Forget from a message"},
+		{"/worker/worker/controls/pick?kind=forget&session=session&before=gone", `before=gone" hx-target="closest li" hx-swap="outerHTML">Try again`, "Forget from a message"},
 		{"/worker/worker/commands", "skill:review", `"help"`},
 		{"/worker/worker/last-reply", "Last reply", ""},
 	} {
@@ -955,7 +959,13 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			case "get_plugins":
 				reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"unknown_command","message":"unknown command: get_plugins"}}`)
 			case "get_fork_entries", "get_forget_entries":
-				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e1","role":"user","text":"First question"}]}}`)
+				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e1","role":"user","text":"First question"}],"more":true}}`)
+				if string(cmd.Args["before"]) == `"gone"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"invalid_args","message":"entry \"gone\" is not in this session"}}`)
+				}
+				if string(cmd.Args["before"]) == `"e1"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e0","role":"assistant","text":"Older answer"}],"more":false}}`)
+				}
 			case "get_commands":
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"commands":[{"name":"help","source":"builtin"},{"name":"skill:review","description":"Review code","source":"skill"}]}}`)
 			case "complete_path":

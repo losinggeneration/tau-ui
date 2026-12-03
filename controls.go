@@ -108,6 +108,12 @@ type pickEntry struct {
 	Text    string `json:"text"`
 }
 
+// pickMoreView is a button that loads the picker page before Before.
+type pickMoreView struct {
+	View          controlsView
+	Before, Label string
+}
+
 type controlsView struct {
 	ID, Session, Tab, Error, Notice string
 	// Project is the page's project scope, so a redirected action (new,
@@ -131,6 +137,9 @@ type controlsView struct {
 	// Fork or forget picker.
 	Pick    string
 	Entries []pickEntry
+	// Before pages the picker back from this entry; More offers the next page.
+	Before string
+	More   bool
 }
 
 func (v controlsView) ContextText() string {
@@ -329,7 +338,7 @@ func (a app) controls(w http.ResponseWriter, r *http.Request) {
 
 func (a app) controlsPick(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: "session", Pick: q.Get("kind"), Project: q.Get("project")}
+	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: "session", Pick: q.Get("kind"), Project: q.Get("project"), Before: q.Get("before")}
 	name := map[string]string{"fork": "get_fork_entries", "forget": "get_forget_entries"}[v.Pick]
 	if name == "" {
 		http.Error(w, "Unknown picker", http.StatusBadRequest)
@@ -338,16 +347,26 @@ func (a app) controlsPick(w http.ResponseWriter, r *http.Request) {
 	err := a.rpc(r, 8*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		var out struct {
 			Entries []pickEntry `json:"entries"`
+			More    bool        `json:"more"`
 		}
-		err := call(ctx, c, v.ID, name, map[string]string{"expected_session_id": v.Session}, &out)
+		args := map[string]string{"expected_session_id": v.Session}
+		if v.Before != "" {
+			args["before"] = v.Before
+		}
+		err := call(ctx, c, v.ID, name, args, &out)
 		if unsupported(err) {
 			return errors.New("This Tau worker can't list fork points yet. Update Tau and restart the instance.")
 		}
-		v.Entries = out.Entries
+		v.Entries, v.More = out.Entries, out.More
 		return err
 	})
 	if err != nil {
 		v.Error = err.Error()
+	}
+	// An earlier page replaces its Load earlier row in the open list.
+	if v.Before != "" {
+		render(w, "pick-rows", v)
+		return
 	}
 	render(w, "controls-body", v)
 }
@@ -622,6 +641,9 @@ var controlFuncs = map[string]any{
 	"controlButton": func(v controlsView, action, value, label, confirm string) controlButtonView {
 		class := map[string]string{"new": "danger-outline", "forget": "danger-outline", "resume": "primary"}[action]
 		return controlButtonView{v, action, value, label, confirm, class}
+	},
+	"pickMore": func(v controlsView, before, label string) pickMoreView {
+		return pickMoreView{v, before, label}
 	},
 	"mcpStatus": func(status string) string {
 		return map[string]string{
