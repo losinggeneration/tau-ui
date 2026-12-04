@@ -245,7 +245,7 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 	if pid := r.URL.Query().Get("project"); pid != "" {
 		if p, ok := a.projects.get(pid); ok {
 			v.Project = &p
-			v.Start = a.startPanel(p)
+			v.Start = a.startPanel(r.Context(), p)
 		}
 	}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {

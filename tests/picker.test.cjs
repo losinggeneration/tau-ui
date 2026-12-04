@@ -17,6 +17,8 @@ function harness() {
   const field = name => ({ value: "", focus: () => focused.push(name) });
   const directory = field("#directory");
   const projectPath = field("#project-path");
+  const worktreeName = { value: "draft", disabled: false };
+  const branch = { id: "wt-branch", value: "" };
   const dirList = { replaceChildren() {} };
   const dirNotice = { textContent: "", classList: { remove() {}, add() {} } };
   const picker = {
@@ -36,11 +38,14 @@ function harness() {
     "#project-dir-notice": dirNotice,
     "#directory": directory,
     "#project-path": projectPath,
+    "#wt-name": worktreeName,
+    "#wt-branch": branch,
   };
   const document = {
     body, hidden: false, activeElement: body, addEventListener: body.addEventListener,
     createElement: () => ({ className: "", textContent: "" }),
     querySelector: selector => stubs[selector] ?? null,
+    getElementById: id => stubs["#" + id] ?? null,
   };
   runInNewContext(script, {
     document,
@@ -67,7 +72,11 @@ function harness() {
       handler({ target: { closest: selector => selector === "[data-project-path]" ? { dataset: { projectPath: path } } : null } });
     }
   };
-  return { openPicker, pick, browse, directory, projectPath, focused, submitted, picker };
+  const selectBranch = value => {
+    branch.value = value;
+    for (const handler of handlers.change ?? []) handler({ target: branch });
+  };
+  return { openPicker, pick, browse, directory, projectPath, focused, submitted, picker, worktreeName, selectBranch };
 }
 
 test("the project browse button fills the path and leaves submitting to the person", () => {
@@ -87,4 +96,13 @@ test("the start panel still fills its directory and submits itself", () => {
   h.pick("/home/you/project");
   assert.equal(h.directory.value, "/home/you/project");
   assert.deepEqual(h.submitted, ["#directory"]);
+});
+
+test("choosing a branch disables the worktree name until the branch is cleared", () => {
+  const h = harness();
+  h.selectBranch("feature/htmx");
+  assert.equal(h.worktreeName.disabled, true);
+  h.selectBranch("");
+  assert.equal(h.worktreeName.disabled, false);
+  assert.equal(h.worktreeName.value, "draft");
 });

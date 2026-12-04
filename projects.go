@@ -297,6 +297,7 @@ func (a app) projectScope(ctx context.Context, c *client.CoordinatedClient, id, 
 // startPanelView carries a project's worktree data into the start panel.
 type startPanelView struct {
 	Worktrees []worktree
+	Branches  []string // local branches that aren't checked out
 	// HasMain says the project directory itself is a working checkout worth
 	// offering as the first choice; a bare container has none.
 	HasMain bool
@@ -334,7 +335,7 @@ func (s *startPanelView) selectFor(main, cwd string) {
 // keeps the panel in its plain single-directory form: the project isn't a
 // git repository. A project rooted at a linked worktree still gets the
 // panel's create action, just no worktree list of its own.
-func (a app) startPanel(p project) *startPanelView {
+func (a app) startPanel(ctx context.Context, p project) *startPanelView {
 	info, ok := repoAt(p.Path)
 	if !ok {
 		return nil
@@ -343,7 +344,11 @@ func (a app) startPanel(p project) *startPanelView {
 	if !info.Linked {
 		wts = worktreesOf(info.GitDir)
 	}
-	v := &startPanelView{Worktrees: wts, HasMain: !info.Bare, Git: true, Suggest: suggestWorktreeDir(p, wts, info)}
+	branches, err := availableBranches(ctx, info.workDir(p.Path))
+	if err != nil {
+		log.Printf("load branches for %q: %v", p.Path, err)
+	}
+	v := &startPanelView{Worktrees: wts, Branches: branches, HasMain: !info.Bare, Git: true, Suggest: suggestWorktreeDir(p, wts, info)}
 	if v.HasMain {
 		v.Selected = p.Path
 	}
@@ -370,7 +375,7 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		v.Project = &p
-		v.Start = a.startPanel(p)
+		v.Start = a.startPanel(r.Context(), p)
 		w.Header().Set("HX-Push-Url", "/projects/"+p.ID)
 	default:
 		w.Header().Set("HX-Push-Url", "/")
@@ -443,7 +448,7 @@ func (a app) showProject(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/projects", http.StatusFound)
 		return
 	}
-	v := pageView{Projects: &projectsView{}, Project: &p, Start: a.startPanel(p)}
+	v := pageView{Projects: &projectsView{}, Project: &p, Start: a.startPanel(r.Context(), p)}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, "")
 		if err != nil {
@@ -527,11 +532,26 @@ func (a app) createWorktree(w http.ResponseWriter, r *http.Request) {
 		result(w, "", fmt.Errorf("%s isn't a git repository on the Tau host.", p.Path))
 		return
 	}
-	name := strings.TrimSpace(r.PostForm.Get("name"))
 	dir := filepath.Clean(r.PostForm.Get("dir"))
-	if err := validWorktreeName(name); err != nil {
-		result(w, "", err)
-		return
+	workDir := info.workDir(p.Path)
+	branch := r.PostForm.Get("branch")
+	name := branch
+	if branch == "" {
+		name = strings.TrimSpace(r.PostForm.Get("name"))
+		if err := validWorktreeName(name); err != nil {
+			result(w, "", err)
+			return
+		}
+	} else {
+		branches, err := availableBranches(r.Context(), workDir)
+		if err != nil {
+			result(w, "", err)
+			return
+		}
+		if !slices.Contains(branches, branch) {
+			result(w, "", fmt.Errorf("Branch %q is no longer available. Reload the page to see the available branches.", branch))
+			return
+		}
 	}
 	if !filepath.IsAbs(dir) || strings.ContainsRune(dir, 0) {
 		result(w, "", errors.New("Enter an absolute directory on the Tau host."))
@@ -546,17 +566,15 @@ func (a app) createWorktree(w http.ResponseWriter, r *http.Request) {
 		result(w, "", fmt.Errorf("%s already exists on the Tau host.", target))
 		return
 	}
+	args := []string{"-C", workDir, "worktree", "add", "--", target}
+	if branch != "" {
+		args = append(args, branch)
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		result(w, "", fmt.Errorf("Could not create the directory: %v", err))
+		result(w, "", fmt.Errorf("Could not create the directory: %w", err))
 		return
 	}
-	// Git discovers the repository on its own; a bare container must be
-	// entered directly, since plain discovery skips .bare.
-	workDir := p.Path
-	if info.Bare {
-		workDir = info.GitDir
-	}
-	if out, err := exec.Command("git", "-C", workDir, "worktree", "add", target).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
 		message := strings.TrimSpace(string(out))
 		if message == "" {
 			message = err.Error()

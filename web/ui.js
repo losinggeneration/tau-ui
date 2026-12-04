@@ -1189,9 +1189,17 @@ if (promptBox) {
 
 // Worktree creation. The dialog and its panel live inside the swap targets,
 // so everything is delegated and elements are looked up at event time.
+function syncWorktreeName() {
+  const name = document.getElementById("wt-name");
+  if (name) name.disabled = Boolean(document.getElementById("wt-branch")?.value);
+}
+function openWorktreeDialog() {
+  syncWorktreeName();
+  document.getElementById("wt-dialog")?.showModal();
+}
 document.body.addEventListener("click", event => {
   if (event.target.closest?.("[data-open-wt-dialog]")) {
-    document.getElementById("wt-dialog")?.showModal();
+    openWorktreeDialog();
     return;
   }
   if (event.target.closest?.("[data-close-wt-dialog]")) {
@@ -1200,10 +1208,12 @@ document.body.addEventListener("click", event => {
 });
 document.body.addEventListener("change", event => {
   const select = event.target;
-  if (select?.id === "wt-select" && select.value === "") {
+  if (select?.id === "wt-branch") {
+    syncWorktreeName();
+  } else if (select?.id === "wt-select" && select.value === "") {
     // "New worktree…" isn't a directory; put the starting choice back and
     // open the dialog.
     select.selectedIndex = Math.max(0, [...select.options].findIndex(o => o.defaultSelected));
-    document.getElementById("wt-dialog")?.showModal();
+    openWorktreeDialog();
   }
 });

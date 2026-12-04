@@ -202,7 +202,7 @@
       <label for="wt-select">Start instance in</label>
       <select id="wt-select" name="cwd">
         {{if .Start.HasMain}}<option value="{{.Project.Path}}"{{if eq .Start.Selected .Project.Path}} selected{{end}}>Main worktree — {{.Project.Path}}</option>{{end}}
-        {{range .Start.Worktrees}}<option value="{{.Path}}"{{if eq $.Start.Selected .Path}} selected{{end}}>Worktree {{.Label}} — {{.Path}}</option>{{end}}
+        {{range .Start.Worktrees}}<option value="{{.Path}}"{{if eq $.Start.Selected .Path}} selected{{end}}>{{.Label}} - worktree - {{.Path}}</option>{{end}}
         <option value="">New worktree…</option>
       </select>
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
@@ -235,6 +235,14 @@
       <label for="wt-name">Worktree name
         <input id="wt-name" name="name" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" required>
       </label>
+      {{if .Start.Branches}}
+      <label for="wt-branch">Branches
+        <select id="wt-branch" name="branch">
+          <option value="">Use worktree name</option>
+          {{range .Start.Branches}}<option value="{{.}}">{{.}}</option>{{end}}
+        </select>
+      </label>
+      {{end}}
       <label for="wt-loc">Location
         <input id="wt-loc" name="dir" value="{{.Start.Suggest}}" spellcheck="false" autocapitalize="off" autocomplete="off">
       </label>

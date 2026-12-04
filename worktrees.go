@@ -2,8 +2,11 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,6 +74,14 @@ type repoInfo struct {
 	GitDir string // the repository's main gitdir
 	Bare   bool   // a bare repository: worktrees live beside it, nothing is checked out here
 	Linked bool   // dir is itself a linked worktree of another checkout
+}
+
+// workDir is where git can discover this repository. It doesn't look inside .bare.
+func (info repoInfo) workDir(projectDir string) string {
+	if info.Bare {
+		return info.GitDir
+	}
+	return projectDir
 }
 
 // repoAt reports the git repository a project directory stands for. ok is
@@ -187,6 +198,32 @@ func worktreesOf(gitDir string) []worktree {
 	}
 	slices.SortFunc(out, func(a, b worktree) int { return strings.Compare(a.Path, b.Path) })
 	return out
+}
+
+// availableBranches lists local branches that aren't checked out, including
+// branches in a bare repo where HEAD doesn't represent a checkout.
+func availableBranches(ctx context.Context, dir string) ([]string, error) {
+	worktrees, err := exec.CommandContext(ctx, "git", "-C", dir, "worktree", "list", "--porcelain", "-z").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list git worktrees: %w", err)
+	}
+	checkedOut := map[string]bool{}
+	for field := range strings.SplitSeq(string(worktrees), "\x00") {
+		if ref, ok := strings.CutPrefix(field, "branch refs/heads/"); ok {
+			checkedOut[ref] = true
+		}
+	}
+	refs, err := exec.CommandContext(ctx, "git", "-C", dir, "for-each-ref", "--sort=refname", "--format=%(refname:lstrip=2)", "refs/heads/").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list local git branches: %w", err)
+	}
+	var branches []string
+	for name := range strings.SplitSeq(string(refs), "\n") {
+		if name != "" && !checkedOut[name] {
+			branches = append(branches, name)
+		}
+	}
+	return branches, nil
 }
 
 // suggestWorktreeDir picks the default parent directory for a new worktree:

@@ -443,7 +443,7 @@ func TestCreateWorktree(t *testing.T) {
 	}
 	id := projectIDByPath(t, storedProjects(t, state), alpha)
 
-	w := post("/projects/"+id+"/worktrees", url.Values{"name": {"hotfix"}, "dir": {alpha + ".branches"}})
+	w := post("/projects/"+id+"/worktrees", url.Values{"name": {"hotfix"}, "dir": {alpha + ".branches"}, "branch": {""}})
 	wantRedirect := "/worker/started?project=" + id
 	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != wantRedirect {
 		t.Fatalf("create = %d %q %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
@@ -486,6 +486,7 @@ func TestCreateWorktree(t *testing.T) {
 		values    url.Values
 		want      string
 	}{
+		{"missing name", id, url.Values{"dir": {alpha + ".branches"}}, "Give the worktree a name"},
 		{"bad name", id, url.Values{"name": {"bad name"}, "dir": {alpha + ".branches"}}, "contain spaces"},
 		{"existing target", id, url.Values{"name": {"taken"}, "dir": {alpha + ".branches"}}, "already exists"},
 		{"relative dir", id, url.Values{"name": {"x"}, "dir": {"rel"}}, "absolute"},
@@ -499,6 +500,62 @@ func TestCreateWorktree(t *testing.T) {
 		if !strings.Contains(w.Body.String(), test.want) {
 			t.Errorf("%s: body %s; want it to mention %q", test.label, w.Body.String(), test.want)
 		}
+	}
+}
+
+func worktreeProjectPage(h http.Handler, id string) string {
+	r := httptest.NewRequest(http.MethodGet, "/projects/"+id, nil)
+	r.SetBasicAuth("tau", "test-password")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Body.String()
+}
+
+func TestCreateWorktreeOnExistingBranch(t *testing.T) {
+	needGit(t)
+	h, post, started, dir, state := worktreeTestApp(t)
+	repo := filepath.Join(dir, "repo")
+	initRepo(t, repo)
+	gitRun(t, repo, "branch", "feature/htmx")
+	gitRun(t, repo, "pack-refs", "--all")
+	gitRun(t, repo, "update-ref", "refs/remotes/origin/remote-only", "HEAD")
+	// Discovery from a linked project still accounts for the main checkout.
+	linked := filepath.Join(dir, "linked")
+	addWorktree(t, repo, linked, "-b", "occupied")
+	if w := post("/projects", url.Values{"path": {linked}}); w.Code != http.StatusOK {
+		t.Fatalf("add project: %d %s", w.Code, w.Body.String())
+	}
+	id := projectIDByPath(t, storedProjects(t, state), linked)
+	page := worktreeProjectPage(h, id)
+	if !strings.Contains(page, `<option value="feature/htmx">feature/htmx</option>`) {
+		t.Fatal("the available branch is missing from the dialog")
+	}
+	for _, branch := range []string{"main", "occupied", "origin/remote-only"} {
+		if strings.Contains(page, `<option value="`+branch+`">`) {
+			t.Errorf("dialog offers unavailable branch %q", branch)
+		}
+	}
+
+	endpoint := "/projects/" + id + "/worktrees"
+	w := post(endpoint, url.Values{"dir": {dir}, "branch": {"feature/htmx"}})
+	if want := "/worker/started?project=" + id; w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != want {
+		t.Fatalf("create on existing branch = %d %q %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
+	}
+	target := filepath.Join(dir, "feature", "htmx")
+	if got := <-started; got != target {
+		t.Errorf("started instance in %q, want %q", got, target)
+	}
+	out, err := exec.Command("git", "-C", target, "symbolic-ref", "HEAD").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "refs/heads/feature/htmx" {
+		t.Fatalf("new checkout's HEAD = %q, %v; want refs/heads/feature/htmx", out, err)
+	}
+	if strings.Contains(worktreeProjectPage(h, id), `id="wt-branch"`) {
+		t.Error("dialog still has a branch picker when all local branches are checked out")
+	}
+
+	w = post(endpoint, url.Values{"name": {"another"}, "dir": {dir}, "branch": {"feature/htmx"}})
+	if w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "no longer available") {
+		t.Fatalf("create on checked-out branch = %d %q %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
 	}
 }
 
@@ -521,7 +578,11 @@ func TestCreateWorktreeInBareContainer(t *testing.T) {
 	}
 	id := projectIDByPath(t, storedProjects(t, state), container)
 
-	w := post("/projects/"+id+"/worktrees", url.Values{"name": {"main"}, "dir": {container}})
+	page := worktreeProjectPage(h, id)
+	if !strings.Contains(page, `<option value="main">main</option>`) {
+		t.Fatal("bare repo's default branch isn't offered before it has a worktree")
+	}
+	w := post("/projects/"+id+"/worktrees", url.Values{"name": {"ignored"}, "dir": {container}, "branch": {"main"}})
 	if want := "/worker/started?project=" + id; w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != want {
 		t.Fatalf("create in container = %d %q %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
 	}
@@ -540,12 +601,11 @@ func TestCreateWorktreeInBareContainer(t *testing.T) {
 
 	// The project's start panel offers the worktrees without a main entry,
 	// and suggests the container for the next creation.
-	r := httptest.NewRequest(http.MethodGet, "/projects/"+id, nil)
-	r.SetBasicAuth("tau", "test-password")
-	rw := httptest.NewRecorder()
-	h.ServeHTTP(rw, r)
-	page := rw.Body.String()
-	if !strings.Contains(page, `Worktree main`) || strings.Contains(page, `Main worktree`) {
+	page = worktreeProjectPage(h, id)
+	if strings.Contains(page, `id="wt-branch"`) {
+		t.Error("branch picker is still visible after checking out the last branch")
+	}
+	if !strings.Contains(page, `main - worktree - `) || strings.Contains(page, `Main worktree`) {
 		t.Errorf("container project page =\n%s", page)
 	}
 	if !strings.Contains(page, `name="dir" value="`+container+`"`) {
@@ -642,8 +702,8 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 	for _, want := range []string{
 		`<select id="wt-select" name="cwd">`,
 		`value="/tmp/alpha" selected>Main worktree — /tmp/alpha`,
-		`Worktree gh-pages — /tmp/gh`,
-		`Worktree loose — /tmp/loose`, // a detached worktree falls back to its name
+		`gh-pages - worktree - /tmp/gh`,
+		`loose - worktree - /tmp/loose`, // a detached worktree falls back to its name
 		`<option value="">New worktree…</option>`,
 		`data-open-wt-dialog`,
 		`id="wt-dialog"`,
@@ -665,7 +725,7 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = out.String()
-	if !strings.Contains(got, `value="/tmp/gh" selected>Worktree gh-pages`) || strings.Contains(got, `value="/tmp/alpha" selected`) {
+	if !strings.Contains(got, `value="/tmp/gh" selected>gh-pages - worktree`) || strings.Contains(got, `value="/tmp/alpha" selected`) {
 		t.Errorf("select doesn't start on the conversation's worktree:\n%s", got)
 	}
 	v.Start.Selected = "/tmp/alpha"
@@ -679,6 +739,9 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 	got = out.String()
 	if strings.Contains(got, `id="wt-select"`) {
 		t.Errorf("panel shows a select without worktrees:\n%s", got)
+	}
+	if strings.Contains(got, `id="wt-branch"`) {
+		t.Errorf("dialog shows a select without branches:\n%s", got)
 	}
 	for _, want := range []string{`name="cwd" value="/tmp/alpha"`, `data-open-wt-dialog`, `id="wt-dialog"`} {
 		if !strings.Contains(got, want) {
@@ -746,7 +809,7 @@ func TestConversationKeepsWorktreePanel(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	got := w.Body.String()
-	for _, want := range []string{`id="wt-select"`, "Worktree feat", `data-open-wt-dialog`, `id="wt-dialog"`} {
+	for _, want := range []string{`id="wt-select"`, "feat - worktree - ", `data-open-wt-dialog`, `id="wt-dialog"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("conversation page is missing %q:\n%s", want, got)
 		}
