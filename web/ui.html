@@ -488,6 +488,7 @@
     <summary>
       <strong>{{or .Narration .Name "Tool"}}</strong>
       <span class="execution-status" data-status="{{.Status}}">{{.Status}}</span>
+      <span class="execution-failure">{{.FailureSummary}}</span>
     </summary>
     <div class="execution-body">
       {{if .Narration}}<div class="rendered-markdown" hx-ignore>{{markdown .Narration}}</div>{{end}}
@@ -500,7 +501,7 @@
         {{if .Output}}<p class="eyebrow">{{if eq .Status "Running"}}Progress{{else}}Output{{end}}</p><pre><code>{{.Output}}</code></pre>
         {{else if eq .Status "Running"}}<p class="hint">Waiting for output…</p>
         {{else if not .Status}}<p class="hint">No result available.</p>
-        {{else if not .OutputFull}}<p class="hint">No output recorded.</p>{{end}}
+        {{else if and (ne .Status "Failed") (not .OutputFull)}}<p class="hint">No output recorded.</p>{{end}}
         {{if .OutputFull}}{{template "show-full" .OutputFull}}{{end}}
       </div>
     </div>

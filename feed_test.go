@@ -10,6 +10,45 @@ import (
 	"github.com/losinggeneration/tau/rpc/client"
 )
 
+func TestFeedShowsToolFailureDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name, result, summary, output string
+		truncated                     bool
+	}{
+		{"error field", `"IsError":true,"ErrorMessage":"session already processing","Text":"compaction did not run"`, "session already processing", "session already processing\n\ncompaction did not run", false},
+		{"error output", `"IsError":true,"Content":[{"type":"text","text":"Invalid <path>\nCheck the arguments"}]`, "Invalid &lt;path&gt;", "Invalid <path>\nCheck the arguments", false},
+		{"no reason", `"IsError":true,"Content":[{"type":"text","text":""}]`, "Tau did not provide an error message.", "", false},
+		{"truncated", `"IsError":true`, "Expand to see the full result.", "", true},
+		{"success", `"Text":"compacted"`, "", "compacted", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := json.RawMessage(`{"Role":"toolResult","ToolCallID":"1","ToolName":"compact",` + tc.result + `}`)
+			entries := []client.HistoryEntry{
+				{EntryID: "call", Message: json.RawMessage(`{"Role":"assistant","Content":[{"type":"toolCall","id":"1","name":"compact","arguments":{}}]}`)},
+				{EntryID: "result", Message: result, Truncated: tc.truncated},
+			}
+			src := contentSource{"worker", "session"}
+			v := feedView{ID: src.Worker, Session: src.Session}
+			v.split(src.transcript(entries, liveActivity{}), entries, "call")
+			rec := httptest.NewRecorder()
+			render(rec, "feed", v)
+			body := rec.Body.String()
+			_, row, _ := strings.Cut(body, `id="tool:1"`)
+			header, _, _ := strings.Cut(row, "</summary>")
+			if !strings.Contains(header, `<span class="execution-failure">`+tc.summary+`</span>`) {
+				t.Errorf("tool row missing failure summary %q", tc.summary)
+			}
+			if tc.truncated && !strings.Contains(body, "Show full content") {
+				t.Error("truncated result missing its full content button")
+			}
+			full, err := src.expand(result, entryRequest{Entry: "result"}, "output", 0)
+			if err != nil || !full.IsOutput || full.Output != tc.output {
+				t.Errorf("expanded tool output = %q, %v; want %q", full.Output, err, tc.output)
+			}
+		})
+	}
+}
+
 // A poll that sends the cursor of the snapshot the page shows gets back only
 // what changed, so rows the reader is looking at are left alone.
 func TestFeedSendsOnlyChanges(t *testing.T) {

@@ -11,11 +11,15 @@ const script = readFileSync(join(__dirname, "../web/ui.js"), "utf8");
 function transcript({ archive = [], shown = [], live = [], incoming = [] }) {
   const lists = { archive, shown, live, incoming };
   const listOf = node => Object.values(lists).find(list => list.includes(node));
-  function row(id, { live = false, resultOnly = false, command, status, output, open = false } = {}) {
+  function row(id, { live = false, resultOnly = false, command, status, output, failure, open = false } = {}) {
     const attributes = new Set();
     if (live) attributes.add("data-live");
     if (resultOnly) attributes.add("data-result-only");
-    const parts = { ".execution-status": { dataset: { status }, text: status }, ".execution-output": { text: output } };
+    const parts = {
+      ".execution-status": { dataset: { status }, text: status },
+      ".execution-output": { text: output },
+      ".execution-failure": { text: failure },
+    };
     const details = { open, setAttribute: name => details[name] = true };
     const node = {
       id, command,
@@ -25,7 +29,7 @@ function transcript({ archive = [], shown = [], live = [], incoming = [] }) {
         ({ ...parts[selector], replaceWith: next => parts[selector] = next }),
       cloneNode: () => row(id, {
         live: attributes.has("data-live"), resultOnly: attributes.has("data-result-only"), command,
-        status: parts[".execution-status"].text, output: parts[".execution-output"].text,
+        status: parts[".execution-status"].text, output: parts[".execution-output"].text, failure: parts[".execution-failure"].text,
       }),
       replaceWith: next => listOf(node).splice(listOf(node).indexOf(node), 1, next),
       remove: () => listOf(node).splice(listOf(node).indexOf(node), 1),
@@ -147,18 +151,19 @@ test("a poll appends rows after its cursor and leaves the rows already shown alo
   assert.deepEqual(page.processed, []);
 });
 
-test("a result appended after the cursor joins its call where the call already is", () => {
+test("a late tool failure puts its reason on the existing call", () => {
   const page = transcript({
     shown: [["tool:1", { command: "make", status: "Running" }]],
-    incoming: [["tool:1", { resultOnly: true, status: "Done", output: "built" }], ["entry:2"]],
+    incoming: [["tool:1", { resultOnly: true, status: "Failed", output: "build failed\nexit 2", failure: "build failed" }], ["entry:2"]],
   });
   const [call] = page.shown;
   const [, next] = page.incoming;
   page.append();
   assert.deepEqual(page.shown, [call]);
   assert.deepEqual(page.incoming, [next]);
-  assert.equal(call.querySelector(".execution-status").text, "Done");
-  assert.equal(call.querySelector(".execution-output").text, "built");
+  assert.equal(call.querySelector(".execution-status").text, "Failed");
+  assert.equal(call.querySelector(".execution-failure").text, "build failed");
+  assert.equal(call.querySelector(".execution-output").text, "build failed\nexit 2");
   assert.deepEqual(page.processed, [call]);
 });
 

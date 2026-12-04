@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -69,6 +70,26 @@ type execution struct {
 	ResultOnly, Truncated                    bool
 }
 
+// FailureSummary shows the first line of a failed tool's output in the collapsed row.
+func (run execution) FailureSummary() string {
+	if run.Status != "Failed" {
+		return ""
+	}
+	if output := plain(run.Output); output != "" {
+		line, _, _ := strings.Cut(output, "\n")
+		for i := range line {
+			if i >= 240 {
+				return line[:i] + "…"
+			}
+		}
+		return line
+	}
+	if run.OutputFull != "" {
+		return "Expand to see the full result."
+	}
+	return "Tau did not provide an error message."
+}
+
 func executionInput(name string, input json.RawMessage) *execution {
 	run := &execution{Name: name}
 	var args map[string]any
@@ -124,6 +145,18 @@ func messageText(msg sdk.Message) string {
 		out.WriteString(contentText(block))
 	}
 	return strings.TrimSpace(out.String())
+}
+
+func toolOutput(msg sdk.Message) string {
+	output := cmp.Or(messageText(msg), strings.TrimSpace(msg.Text))
+	reason := strings.TrimSpace(msg.ErrorMessage)
+	if !msg.IsError || reason == "" || output == reason || strings.HasPrefix(output, reason+"\n") {
+		return output
+	}
+	if output == "" {
+		return reason
+	}
+	return reason + "\n\n" + output
 }
 
 func imageMarker(text string) (string, bool) {
@@ -266,7 +299,7 @@ func (src contentSource) transcript(entries []client.HistoryEntry, live liveActi
 			} else if row, ok := rows[msg.ToolCallID]; ok {
 				out[row].last = n
 			}
-			run.Output, run.Status = messageText(msg), "Done"
+			run.Output, run.Status = toolOutput(msg), "Done"
 			if entry.Truncated {
 				run.OutputFull = src.link(entry.EntryID, "", "output", nil)
 			}

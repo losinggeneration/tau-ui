@@ -1833,6 +1833,13 @@ textarea.prompt,
 .execution-status[data-status="Failed"],
 .execution-status[data-status^="Exit "] { color: var(--danger); }
 
+.execution-failure:empty { display: none; }
+.execution-failure {
+  grid-column: 2 / -1;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
 .execution-body {
   padding: 0.25rem 0.9rem 0.8rem;
   overflow-wrap: anywhere;

@@ -314,9 +314,9 @@ if (viewport) {
   if (globalThis.ResizeObserver) new ResizeObserver(keepPinned).observe(viewport);
 }
 
-// Gives a call's row the status and output of a result that arrived alone.
+// Gives a call's row the status, reason, and output of a result that arrived alone.
 function adoptResult(call, result) {
-  for (const part of [".execution-status", ".execution-output"]) {
+  for (const part of [".execution-status", ".execution-failure", ".execution-output"]) {
     call.querySelector(part).replaceWith(result.querySelector(part));
   }
   call.removeAttribute("data-live");

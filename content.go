@@ -151,7 +151,7 @@ func (src contentSource) expand(data []byte, args entryRequest, part string, ind
 		}
 	case "output":
 		view.IsOutput = true
-		view.Output = messageText(msg)
+		view.Output = toolOutput(msg)
 		if msg.CustomType == sdk.BashExecutionCustomType {
 			var bash sdk.BashExecution
 			if err := decodeDetails(msg.Details, &bash); err != nil {
