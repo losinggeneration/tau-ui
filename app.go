@@ -1128,17 +1128,8 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 // worktree of the project's repository keeps the scope wherever it lives.
 func (a app) startRedirect(id, cwd, project string) string {
 	location := "/worker/" + url.PathEscape(id)
-	if p, ok := a.projects.get(project); ok {
-		dir := filepath.Clean(cwd)
-		inProject := under(p.Path, dir)
-		if !inProject {
-			if main, ok := linkedMainGitDir(dir); ok {
-				inProject = under(p.Path, main)
-			}
-		}
-		if inProject {
-			location += "?project=" + url.QueryEscape(p.ID)
-		}
+	if p, ok := a.projects.get(project); ok && projectContainsDir(p.Path, filepath.Clean(cwd)) {
+		location += "?project=" + url.QueryEscape(p.ID)
 	}
 	return location
 }

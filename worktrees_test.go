@@ -285,6 +285,38 @@ func TestWorktreeMembership(t *testing.T) {
 	}
 }
 
+func TestExternalWorktreeWithSeparateGitDir(t *testing.T) {
+	root := t.TempDir()
+	checkout := filepath.Join(root, "tau-ui")
+	initRepo(t, checkout)
+	gitDir := filepath.Join(root, "tau-ui-metadata")
+	gitRun(t, checkout, "init", "--separate-git-dir", gitDir)
+	worktree := filepath.Join(root, "tau-ui.branches", "project-activity", "project-activity")
+	addWorktree(t, checkout, worktree)
+
+	store := newProjectStore("")
+	p, err := store.add("Tau UI", checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := app{projects: store}
+	cwd := filepath.Join(worktree, "subdir")
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	card := summary(coord.Instance{ID: "external", CWD: cwd, State: coord.StateWorking})
+	groups, other := a.projectActivity([]instance{card})
+	if len(groups) != 1 || groups[0].Key != "working" || len(groups[0].Rows) != 1 || groups[0].Rows[0].Project.ID != p.ID || len(other) != 0 {
+		t.Errorf("project activity = %+v, Other folders = %q; want the external instance under Tau UI", groups, ids(other))
+	}
+	if scoped := projectCards([]instance{card}, p); len(scoped) != 1 || scoped[0].Project != p.ID {
+		t.Errorf("scoped cards = %+v; want the external instance in the project", scoped)
+	}
+	if got, want := a.startRedirect(card.ID, card.CWD, p.ID), "/worker/external?project="+p.ID; got != want {
+		t.Errorf("project redirect = %q, want %q", got, want)
+	}
+}
+
 func TestSuggestWorktreeDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

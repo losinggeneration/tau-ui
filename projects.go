@@ -275,6 +275,24 @@ func (a app) projectActivity(cards []instance) ([]projectActivityGroup, []instan
 	return slices.DeleteFunc(activity[:], func(group projectActivityGroup) bool { return len(group.Rows) == 0 }), other
 }
 
+// projectOwnsWorktree also matches projects with a separate gitdir, where
+// the common directory isn't under the project path.
+func projectOwnsWorktree(projectDir, commonDir string) bool {
+	if under(projectDir, commonDir) {
+		return true
+	}
+	info, ok := repoAt(projectDir)
+	return ok && !info.Linked && info.GitDir == commonDir
+}
+
+func projectContainsDir(projectDir, dir string) bool {
+	if under(projectDir, dir) {
+		return true
+	}
+	main, ok := linkedMainGitDir(dir)
+	return ok && projectOwnsWorktree(projectDir, main)
+}
+
 // projectGroups sorts cards under the project that holds their working
 // directory, first match wins exactly as before. Anything outside every
 // project lands in other — unless it's a linked worktree, which counts as
@@ -298,7 +316,7 @@ func (a app) projectGroups(cards []instance, selected string) (groups []projectG
 		if at < 0 {
 			if main, ok := linkedMainGitDir(dir); ok {
 				for i, g := range groups {
-					if !under(g.Project.Path, main) {
+					if !projectOwnsWorktree(g.Project.Path, main) {
 						continue
 					}
 					if at < 0 || len(g.Project.Path) > len(groups[at].Project.Path) {
@@ -322,12 +340,8 @@ func (a app) projectGroups(cards []instance, selected string) (groups []projectG
 func projectCards(cards []instance, p project) []instance {
 	var scoped []instance
 	for _, card := range cards {
-		dir := filepath.Clean(card.CWD)
-		if !under(p.Path, dir) {
-			main, ok := linkedMainGitDir(dir)
-			if !ok || !under(p.Path, main) {
-				continue
-			}
+		if !projectContainsDir(p.Path, filepath.Clean(card.CWD)) {
+			continue
 		}
 		card.Project = p.ID
 		scoped = append(scoped, card)

@@ -44,10 +44,8 @@ func gitFile(dir string) (string, bool) {
 	return filepath.Clean(gitdir), true
 }
 
-// linkedMainGitDir reports the repository that owns the linked worktree
-// containing path: main is its main gitdir ("…/.git" or "…/.bare"). ok is
-// false when path isn't inside a linked worktree, including when the nearest
-// repository is a plain checkout.
+// linkedMainGitDir reports the common Git directory of the linked worktree
+// containing path. A plain checkout stops the search.
 func linkedMainGitDir(path string) (main string, ok bool) {
 	for dir := filepath.Clean(path); ; dir = filepath.Dir(dir) {
 		fi, err := os.Stat(filepath.Join(dir, ".git"))
@@ -62,10 +60,10 @@ func linkedMainGitDir(path string) (main string, ok bool) {
 			return "", false
 		}
 		gitdir, ok := gitFile(dir)
-		if !ok || !linkedGitDir(gitdir) {
+		if !ok {
 			return "", false
 		}
-		return filepath.Clean(gitdir[:strings.LastIndex(gitdir, "/worktrees/")]), true
+		return worktreeCommonDir(gitdir)
 	}
 }
 
@@ -99,7 +97,7 @@ func repoAt(dir string) (info repoInfo, ok bool) {
 		if !ok {
 			return repoInfo{}, false
 		}
-		if linkedGitDir(gitdir) {
+		if _, linked := worktreeCommonDir(gitdir); linked {
 			// The project root is itself a linked worktree. Its panel stays
 			// plain, but creating worktrees of the same repository from here
 			// works through git's own discovery.
@@ -120,19 +118,20 @@ func repoAt(dir string) (info repoInfo, ok bool) {
 	return repoInfo{}, false
 }
 
-// linkedGitDir reports whether gitdir looks like a linked worktree's gitdir:
-// "<main>/.git/worktrees/<name>" or "<main>/.bare/worktrees/<name>".
-func linkedGitDir(gitdir string) bool {
-	at := strings.LastIndex(gitdir, "/worktrees/")
-	if at < 0 {
-		return false
+// worktreeCommonDir reads Git's pointer from a linked worktree's private gitdir.
+func worktreeCommonDir(gitdir string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(gitdir, "commondir"))
+	if err != nil {
+		return "", false
 	}
-	name := gitdir[at+len("/worktrees/"):]
-	if name == "" || strings.Contains(name, "/") {
-		return false
+	dir := strings.TrimSpace(string(data))
+	if dir == "" {
+		return "", false
 	}
-	main := gitdir[:at]
-	return strings.HasSuffix(main, "/.git") || strings.HasSuffix(main, "/.bare")
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(gitdir, dir)
+	}
+	return filepath.Clean(dir), true
 }
 
 // bareRepo reports whether gitdir is a bare repository. git trusts core.bare
