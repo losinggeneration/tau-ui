@@ -211,8 +211,68 @@ type projectGroup struct {
 // projectsView is the top of the Projects area: every project as a row.
 type projectsView struct {
 	Error  string
-	Groups []projectGroup
+	Groups []projectActivityGroup
 	Other  []instance
+}
+
+type projectActivityGroup struct {
+	Key, Title string
+	Rows       []projectRow
+}
+
+type projectRow struct {
+	Project project
+	Counts  []projectStatusCount
+}
+
+type projectStatusCount struct {
+	Key   string
+	Count int
+}
+
+// Description supplies the tooltip and accessible text for a status count.
+func (s projectStatusCount) Description() string {
+	instances, need, are := "instances", "need", "are"
+	if s.Count == 1 {
+		instances, need, are = "instance", "needs", "is"
+	}
+	switch s.Key {
+	case "attention":
+		return fmt.Sprintf("%d %s %s attention", s.Count, instances, need)
+	case "input":
+		return fmt.Sprintf("%d %s %s input", s.Count, instances, need)
+	default:
+		return fmt.Sprintf("%d %s %s working", s.Count, instances, are)
+	}
+}
+
+// projectActivity keeps projects in alphabetical order within each activity
+// group. The first nonzero count picks the group; all counts stay on the row.
+func (a app) projectActivity(cards []instance) ([]projectActivityGroup, []instance) {
+	projects, other := a.projectGroups(cards, "")
+	const rest = workingGroup + 1
+	var activity [rest + 1]projectActivityGroup
+	for i, group := range instanceGroupOrder[:rest] {
+		activity[i] = projectActivityGroup{Key: group.Key, Title: group.Title}
+	}
+	for _, p := range projects {
+		var counts [rest]int
+		for _, card := range p.Items {
+			if i := instanceGroupIndex(card); i < rest {
+				counts[i]++
+			}
+		}
+		row := projectRow{Project: p.Project}
+		at := rest
+		for i, count := range counts {
+			if count > 0 {
+				at = min(at, i)
+				row.Counts = append(row.Counts, projectStatusCount{Key: activity[i].Key, Count: count})
+			}
+		}
+		activity[at].Rows = append(activity[at].Rows, row)
+	}
+	return slices.DeleteFunc(activity[:], func(group projectActivityGroup) bool { return len(group.Rows) == 0 }), other
 }
 
 // projectGroups sorts cards under the project that holds their working
@@ -221,8 +281,8 @@ type projectsView struct {
 // its repository's project wherever the worktree directory lives; when
 // projects nest, the deepest one holding the repository wins.
 //
-// Done instances stay out of both lists: the rows count running
-// instances, and the Done group in the Instances view keeps them.
+// Done instances stay out of these lists; the Done group in the Instances
+// view keeps them.
 func (a app) projectGroups(cards []instance, selected string) (groups []projectGroup, other []instance) {
 	projects := a.projects.list()
 	groups = make([]projectGroup, len(projects))
@@ -393,7 +453,7 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 			v.Start.selectFor(v.Project.Path, v.Registry.Current.CWD)
 		}
 		if v.Projects != nil && v.Project == nil {
-			v.Projects.Groups, v.Projects.Other = a.projectGroups(cards, "")
+			v.Projects.Groups, v.Projects.Other = a.projectActivity(cards)
 		}
 		return nil
 	})
@@ -414,7 +474,7 @@ func (a app) projectsPage(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		v.Projects.Groups, v.Projects.Other = a.projectGroups(cards, "")
+		v.Projects.Groups, v.Projects.Other = a.projectActivity(cards)
 		return nil
 	})
 	if err != nil {
@@ -431,7 +491,7 @@ func (a app) projectsList(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		v.Groups, v.Other = a.projectGroups(cards, "")
+		v.Groups, v.Other = a.projectActivity(cards)
 		return nil
 	})
 	if err != nil {

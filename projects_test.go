@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -152,12 +153,71 @@ func TestProjectCards(t *testing.T) {
 	}
 }
 
+func TestProjectActivity(t *testing.T) {
+	a := app{projects: newProjectStore("")}
+	var cards []instance
+	for _, p := range []struct {
+		name   string
+		states []string
+	}{
+		{"Alpha", []string{coord.StateWorking}},
+		{"Beta", []string{coord.StateNeedsInput, coord.StateRetrying}},
+		{"Gamma", []string{coord.StateError, coord.StateNeedsInput, coord.StateWorking, coord.StateError, coord.StatePaused}},
+		{"Delta", []string{coord.StatePaused}},
+		{"Epsilon", nil},
+		{"Zeta", []string{coord.StateUsageLimited}},
+	} {
+		dir := t.TempDir()
+		if _, err := a.projects.add(p.name, dir); err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range p.states {
+			cards = append(cards, summary(coord.Instance{CWD: dir, State: state}))
+		}
+		// An exited instance doesn't add an attention count, even with an error.
+		cards = append(cards, summary(coord.Instance{CWD: dir, State: coord.StateError, LinkState: coord.LinkExited}))
+	}
+
+	for _, test := range []struct {
+		name       string
+		cards      []instance
+		wantGroups string
+	}{
+		{"mixed activity", cards, "[attention Gamma attention:2 input:1 working:1 Zeta attention:1] [input Beta input:1 working:1] [working Alpha working:1] [ Delta Epsilon] "},
+		{"no activity", nil, "[ Alpha Beta Delta Epsilon Gamma Zeta] "},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			groups, _ := a.projectActivity(test.cards)
+			var got strings.Builder
+			for _, group := range groups {
+				fmt.Fprintf(&got, "[%s", group.Key)
+				for _, row := range group.Rows {
+					fmt.Fprintf(&got, " %s", row.Project.Name)
+					for _, status := range row.Counts {
+						fmt.Fprintf(&got, " %s:%d", status.Key, status.Count)
+					}
+				}
+				got.WriteString("] ")
+			}
+			if got.String() != test.wantGroups {
+				t.Errorf("groups = %q, want %q", got.String(), test.wantGroups)
+			}
+		})
+	}
+}
+
 func TestProjectTemplates(t *testing.T) {
 	inside := instance{Instance: coord.Instance{ID: "w1", Name: "One", CWD: "/tmp/alpha", State: coord.StateNeedsInput}}
 	var out strings.Builder
 	if err := pages.ExecuteTemplate(&out, "projects", projectsView{
-		Groups: []projectGroup{{Project: project{ID: "abc", Name: "Alpha", Path: "/tmp/alpha"}, Items: []instance{inside}}},
-		Other:  []instance{{Instance: coord.Instance{ID: "w2", CWD: "/tmp/zeta"}}},
+		Groups: []projectActivityGroup{
+			{Key: "attention", Title: "Needs attention", Rows: []projectRow{{
+				Project: project{ID: "abc", Name: "Alpha", Path: "/tmp/alpha"},
+				Counts:  []projectStatusCount{{Key: "attention", Count: 2}, {Key: "input", Count: 1}, {Key: "working", Count: 4}},
+			}}},
+			{Rows: []projectRow{{Project: project{ID: "def", Name: "Beta", Path: "/tmp/beta"}}}},
+		},
+		Other: []instance{{Instance: coord.Instance{ID: "w2", CWD: "/tmp/zeta"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +225,10 @@ func TestProjectTemplates(t *testing.T) {
 	for _, want := range []string{
 		`class="option project-row"`, `href="/projects/abc"`, `hx-get="/sidebar?project=abc"`,
 		`hx-target="#sidebar-view"`, `>Alpha</span>`, `title="/tmp/alpha"`,
-		"Other folders", `href="/worker/w2"`,
+		`Needs attention<svg class="activity-icon" data-status="attention"`,
+		`title="2 instances need attention"`, `title="1 instance needs input"`, `title="4 instances are working"`,
+		`class="sr-only">1 instance needs input</span>`,
+		`class="project-rest"`, `>Beta</span>`, "Other folders", `href="/worker/w2"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("projects list is missing %q:\n%s", want, got)
@@ -193,7 +256,7 @@ func TestProjectTemplates(t *testing.T) {
 	}
 	got = out.String()
 	for _, want := range []string{
-		"Needs input", `href="/worker/w1?project=abc"`, `aria-current="page"`,
+		`Needs input<svg class="activity-icon" data-status="input"`, `href="/worker/w1?project=abc"`, `aria-current="page"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("scoped sidebar is missing %q:\n%s", want, got)

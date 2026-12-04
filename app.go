@@ -130,38 +130,47 @@ func (v registry) NoneRunning() bool {
 	return !slices.ContainsFunc(v.Groups, func(g instanceGroup) bool { return g.Key != "done" })
 }
 
+const (
+	attentionGroup = iota
+	inputGroup
+	workingGroup
+	waitingGroup
+	disconnectedGroup
+	doneGroup
+)
+
+var instanceGroupOrder = [...]instanceGroup{
+	attentionGroup:    {Key: "attention", Title: "Needs attention"},
+	inputGroup:        {Key: "input", Title: "Needs input"},
+	workingGroup:      {Key: "working", Title: "Working", Collapsible: true, Open: true},
+	waitingGroup:      {Key: "waiting", Title: "Waiting", Collapsible: true, Open: true},
+	disconnectedGroup: {Key: "disconnected", Title: "Disconnected"},
+	doneGroup:         {Key: "done", Title: "Done", Collapsible: true},
+}
+
+// instanceGroupIndex is shared by the instance lists and project activity counts.
+func instanceGroupIndex(i instance) int {
+	switch {
+	case i.LinkState == coord.LinkExited:
+		return doneGroup
+	case i.Badge == "offline":
+		return disconnectedGroup
+	case i.Badge == "error", i.Badge == "unknown", i.Badge == "limited" && !i.Dismissed:
+		return attentionGroup
+	case i.Badge == "limited", i.Badge == "paused":
+		return waitingGroup
+	case i.Badge == "busy", i.Badge == "retrying":
+		return workingGroup
+	default:
+		return inputGroup
+	}
+}
+
 // groupInstances returns the sidebar groups in display order, without empty ones.
 func groupInstances(items []instance) []instanceGroup {
-	const (
-		attention = iota
-		input
-		working
-		waiting
-		disconnected
-		done
-	)
-	groups := [...]instanceGroup{
-		attention:    {Key: "attention", Title: "Needs attention"},
-		input:        {Key: "input", Title: "Needs input"},
-		working:      {Key: "working", Title: "Working", Collapsible: true, Open: true},
-		waiting:      {Key: "waiting", Title: "Waiting", Collapsible: true, Open: true},
-		disconnected: {Key: "disconnected", Title: "Disconnected"},
-		done:         {Key: "done", Title: "Done", Collapsible: true},
-	}
+	groups := instanceGroupOrder
 	for _, i := range items {
-		at := input
-		switch {
-		case i.LinkState == coord.LinkExited:
-			at = done
-		case i.Badge == "offline":
-			at = disconnected
-		case i.Badge == "error", i.Badge == "unknown", i.Badge == "limited" && !i.Dismissed:
-			at = attention
-		case i.Badge == "limited", i.Badge == "paused":
-			at = waiting
-		case i.Badge == "busy", i.Badge == "retrying":
-			at = working
-		}
+		at := instanceGroupIndex(i)
 		groups[at].Items = append(groups[at].Items, i)
 	}
 	return slices.DeleteFunc(groups[:], func(g instanceGroup) bool { return len(g.Items) == 0 })

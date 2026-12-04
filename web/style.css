@@ -415,9 +415,44 @@ body.page-conversation {
   padding: 0.35rem 0.65rem;
 }
 
-.project-row {
+.activity-heading,
+.project-statuses,
+.project-status {
+  display: inline-flex;
+  align-items: center;
+}
+
+.activity-heading,
+.project-statuses { gap: 0.45rem; }
+
+.activity-icon {
+  flex: none;
+  width: 1em;
+  height: 1em;
+}
+
+.project-status {
+  gap: 0.2rem;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-icon[data-status="attention"], .project-status[data-status="attention"] { color: var(--danger); }
+.activity-icon[data-status="input"], .project-status[data-status="input"] { color: var(--wait); }
+.activity-icon[data-status="working"], .project-status[data-status="working"] { color: var(--text-dim); }
+
+.option.project-row {
+  gap: 0.5rem;
   color: var(--text);
   text-decoration: none;
+}
+
+.project-row .row-title { flex: 1; min-width: 0; }
+.project-statuses { flex: none; }
+
+.instance-group + .project-rest {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
 }
 
 .instance {

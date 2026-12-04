@@ -155,6 +155,18 @@
 {{else}}{{if not (or .Error .Query)}}<p class="hint">No subfolders to browse.</p>{{end}}{{end}}
 {{end}}
 
+{{define "activity-icon"}}
+{{- if or (eq . "attention") (eq . "input") (eq . "working") -}}
+<svg class="activity-icon" data-status="{{.}}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  {{if eq . "attention"}}<path d="M10.3 4.5 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.5a2 2 0 0 0-3.4 0zM12 9v4m0 3.5h.01"/>
+  {{else if eq . "input"}}<path d="M21 11.5a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 15-4zM9 11h7m-7 4h4"/>
+  {{else}}<path d="M21 4v6h-6M3 20v-6h6M4.4 9a8 8 0 0 1 13.2-3.6L21 10M3 14l3.4 4.6A8 8 0 0 0 19.6 15"/>{{end}}
+</svg>
+{{- end -}}
+{{end}}
+
+{{define "activity-heading"}}<span class="activity-heading">{{.Title}}{{template "activity-icon" .Key}}</span>{{end}}
+
 {{define "instances"}}
 {{if and .Live .Current.ID}}<title>{{.Current.DisplayName}} · Tau UI</title><h1 id="workspace-name" hx-swap-oob="outerMorph">{{.Current.DisplayName}}</h1>{{end}}
 {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
@@ -162,12 +174,12 @@
   {{range .Groups}}
   {{if .Collapsible}}
   <details class="instance-group" id="group-{{.Key}}" data-instance-group="{{.Key}}"{{if .Open}} open{{end}}>
-    <summary id="instances-{{.Key}}">{{.Title}} <span class="instance-count">{{len .Items}}</span></summary>
+    <summary id="instances-{{.Key}}">{{template "activity-heading" .}} <span class="instance-count">{{len .Items}}</span></summary>
     <div class="instance-lane">{{range .Items}}{{template "instance-card" .}}{{end}}</div>
   </details>
   {{else}}
   <section class="instance-group" id="group-{{.Key}}" data-instance-group="{{.Key}}" aria-labelledby="instances-{{.Key}}">
-    <h2 class="instance-group-title" id="instances-{{.Key}}">{{.Title}} <span class="instance-count">{{len .Items}}</span></h2>
+    <h2 class="instance-group-title" id="instances-{{.Key}}">{{template "activity-heading" .}} <span class="instance-count">{{len .Items}}</span></h2>
     <div class="instance-lane">{{range .Items}}{{template "instance-card" .}}{{end}}</div>
   </section>
   {{end}}
@@ -284,11 +296,16 @@
 {{define "projects"}}
 {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
 {{range .Groups}}
-<a class="option project-row" id="project-{{.Project.ID}}" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
-  <span class="row-title">{{.Project.Name}}</span>
-  <span class="instance-count">{{len .Items}}</span>
-  <span class="chevron" aria-hidden="true"></span>
-</a>
+{{if .Key}}
+<section class="instance-group" id="project-group-{{.Key}}" data-instance-group="{{.Key}}" aria-labelledby="projects-{{.Key}}">
+  <h2 class="instance-group-title" id="projects-{{.Key}}">{{template "activity-heading" .}}</h2>
+  {{range .Rows}}{{template "project-row" .}}{{end}}
+</section>
+{{else}}
+<div class="project-rest" id="project-group-rest">
+  {{range .Rows}}{{template "project-row" .}}{{end}}
+</div>
+{{end}}
 {{else}}
 <p class="hint">No projects yet. Add one below.</p>
 {{end}}
@@ -299,6 +316,18 @@
 </details>
 {{end}}
 {{end}}
+{{end}}
+
+{{define "project-row"}}
+<a class="option project-row" id="project-{{.Project.ID}}" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
+  <span class="row-title">{{.Project.Name}}</span>
+  {{if .Counts}}<span class="project-statuses">
+    {{range .Counts}}<span class="project-status" data-status="{{.Key}}" title="{{.Description}}">
+      {{template "activity-icon" .Key}}<span aria-hidden="true">{{.Count}}</span><span class="sr-only">{{.Description}}</span>
+    </span>{{end}}
+  </span>{{end}}
+  <span class="chevron" aria-hidden="true"></span>
+</a>
 {{end}}
 
 {{define "instance-preview"}}
