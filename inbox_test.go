@@ -19,6 +19,7 @@ func TestInstanceGroups(t *testing.T) {
 		{name: "error", group: "attention", label: "error: boom", item: coord.Instance{State: coord.StateError, StateDetail: coord.StateDetail{Message: "boom"}}},
 		{name: "usage limit", group: "attention", label: "usage limit: codex, resets Tue Nov 24 14:00", item: coord.Instance{State: coord.StateUsageLimited, StateDetail: limit}},
 		{name: "dismissed usage limit", group: "waiting", label: "usage limit: codex, resets Tue Nov 24 14:00", item: coord.Instance{State: coord.StateUsageLimited, StateDetail: limit}, dismissed: true},
+		{name: "deferred", group: "waiting", label: "awaiting user", item: coord.Instance{State: coord.StateAwaitingUser}, dismissed: true},
 		{name: "retired ready", group: "attention", label: "unknown: ready", item: coord.Instance{State: "ready"}},
 		{name: "retired busy", group: "attention", label: "unknown: busy", item: coord.Instance{State: "busy"}},
 		{name: "missing state", group: "attention", label: "unknown"},
@@ -49,7 +50,7 @@ func TestDismissedLimitHoldsForTheRun(t *testing.T) {
 		change(&i)
 		return i
 	}
-	dismissed := func(o *inboxOrder, i coord.Instance) bool { return o.dismissedLimits([]coord.Instance{i})[i.ID] }
+	dismissed := func(o *inboxOrder, i coord.Instance) bool { return o.dismissals([]coord.Instance{i})[i.ID] }
 	for _, test := range []struct {
 		name  string
 		seen  []coord.Instance
@@ -67,9 +68,9 @@ func TestDismissedLimitHoldsForTheRun(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			order := new(inboxOrder)
-			order.dismissLimit(limited)
+			order.dismiss(summary(limited))
 			for _, seen := range test.seen {
-				order.dismissedLimits([]coord.Instance{seen})
+				order.dismissals([]coord.Instance{seen})
 			}
 			if got := dismissed(order, limited); got == test.alert {
 				t.Fatalf("dismissed = %v, want %v", got, !test.alert)
@@ -78,25 +79,73 @@ func TestDismissedLimitHoldsForTheRun(t *testing.T) {
 	}
 }
 
+func TestDeferredInputHoldsUntilSomethingChanges(t *testing.T) {
+	ready := coord.Instance{ID: "worker", SessionID: "session", State: coord.StateAwaitingUser}
+	with := func(state string, pending int, link string) coord.Instance {
+		i := ready
+		i.State, i.PendingInputs, i.LinkState = state, pending, link
+		return i
+	}
+	for _, test := range []struct {
+		name      string
+		seen      coord.Instance
+		resurface bool
+	}{
+		{name: "unchanged", seen: ready},
+		{name: "idle activity", seen: func() coord.Instance { i := ready; i.LastActivity = time.Unix(200, 0); return i }()},
+		{name: "link drop", seen: with(coord.StateWorking, 0, coord.LinkDisconnected)},
+		{name: "new run", seen: with(coord.StateWorking, 0, ""), resurface: true},
+		{name: "new dialog", seen: with(coord.StateAwaitingUser, 1, ""), resurface: true},
+		{name: "error", seen: with(coord.StateError, 0, ""), resurface: true},
+	} {
+		// A poll and the watcher must both notice, since a run can start and
+		// finish while no browser is polling.
+		for source, see := range map[string]func(*inboxOrder, coord.Instance){
+			"poll":     func(o *inboxOrder, i coord.Instance) { o.dismissals([]coord.Instance{i}) },
+			"update":   func(o *inboxOrder, i coord.Instance) { o.apply(i, time.Now()) },
+			"baseline": func(o *inboxOrder, i coord.Instance) { o.baseline("g", []coord.Instance{i}) },
+		} {
+			t.Run(test.name+"/"+source, func(t *testing.T) {
+				order := &inboxOrder{entries: map[string]inboxEntry{}}
+				order.dismiss(summary(ready))
+				see(order, test.seen)
+				if got := order.dismissals([]coord.Instance{ready})[ready.ID]; got == test.resurface {
+					t.Fatalf("deferred = %v, want %v", got, !test.resurface)
+				}
+			})
+		}
+	}
+}
+
+func TestDismissedLimitLeavesADialogInNeedsInput(t *testing.T) {
+	limited := coord.Instance{ID: "worker", SessionID: "session", State: coord.StateUsageLimited, StateDetail: coord.StateDetail{Provider: "codex"}}
+	order := &inboxOrder{}
+	order.dismiss(summary(limited))
+	limited.PendingInputs = 1
+	if order.dismissals([]coord.Instance{limited})[limited.ID] {
+		t.Fatal("a dialog should still ask for input")
+	}
+}
+
 func TestDismissedLimitSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "dismissed-limits.json")
 	limited := coord.Instance{ID: "worker", SessionID: "session", State: coord.StateUsageLimited, StateDetail: coord.StateDetail{Provider: "codex", ResetsAt: time.Unix(100, 0)}}
 	before := new(inboxOrder)
 	before.loadDismissed(path)
-	before.dismissLimit(limited)
+	before.dismiss(summary(limited))
 
 	after := new(inboxOrder)
 	after.loadDismissed(path)
-	if !after.dismissedLimits([]coord.Instance{limited})[limited.ID] {
+	if !after.dismissals([]coord.Instance{limited})[limited.ID] {
 		t.Fatal("expected the dismissal to survive a restart")
 	}
 	finished := limited
 	finished.State, finished.StateDetail = coord.StateAwaitingUser, coord.StateDetail{}
-	after.dismissedLimits([]coord.Instance{finished})
+	after.dismissals([]coord.Instance{finished})
 
 	restarted := new(inboxOrder)
 	restarted.loadDismissed(path)
-	if restarted.dismissedLimits([]coord.Instance{limited})[limited.ID] {
+	if restarted.dismissals([]coord.Instance{limited})[limited.ID] {
 		t.Fatal("expected a finished run's dismissal to stay forgotten after a restart")
 	}
 }
@@ -104,8 +153,8 @@ func TestDismissedLimitSurvivesRestart(t *testing.T) {
 func TestDismissalExpiresOnlyWhenNotLimited(t *testing.T) {
 	limited := coord.Instance{ID: "worker", SessionID: "session", State: coord.StateUsageLimited, StateDetail: coord.StateDetail{Provider: "codex"}}
 	old := time.Now().Add(-2 * dismissalTTL)
-	order := &inboxOrder{dismissed: map[string]limitDismissal{"session": {Provider: "codex", At: old}, "gone": {Provider: "codex", At: old}}}
-	if !order.dismissedLimits([]coord.Instance{limited})[limited.ID] {
+	order := &inboxOrder{dismissed: map[string]dismissal{"session": {Provider: "codex", At: old}, "gone": {Provider: "codex", At: old}}}
+	if !order.dismissals([]coord.Instance{limited})[limited.ID] {
 		t.Fatal("a long wait should stay dismissed")
 	}
 	if _, ok := order.dismissed["gone"]; ok {

@@ -59,7 +59,7 @@ func (a app) rpc(r *http.Request, timeout time.Duration, fn func(context.Context
 
 type instance struct {
 	coord.Instance
-	Label, Badge, Limit        string
+	Label, Badge, WaitKey      string
 	Active, Restart, Dismissed bool
 	// Project is the project id a scoped list stamps on its cards, so a
 	// card's link opens the conversation with the same project sidebar.
@@ -94,7 +94,7 @@ var stateBadges = map[string]string{
 }
 
 func summary(i coord.Instance) instance {
-	out := instance{Instance: i, Label: i.StatusText(), Badge: stateBadges[i.State], Limit: limitKey(i)}
+	out := instance{Instance: i, Label: i.StatusText(), Badge: stateBadges[i.State]}
 	switch {
 	case i.LinkState == coord.LinkExited:
 		out.Label, out.Badge = "exited", "offline"
@@ -108,6 +108,7 @@ func summary(i coord.Instance) instance {
 			out.Label += ": " + i.State
 		}
 	}
+	out.WaitKey = waitKey(out)
 	return out
 }
 
@@ -157,7 +158,7 @@ func instanceGroupIndex(i instance) int {
 		return disconnectedGroup
 	case i.Badge == "error", i.Badge == "unknown", i.Badge == "limited" && !i.Dismissed:
 		return attentionGroup
-	case i.Badge == "limited", i.Badge == "paused":
+	case i.Dismissed, i.Badge == "limited", i.Badge == "paused":
 		return waitingGroup
 	case i.Badge == "busy", i.Badge == "retrying":
 		return workingGroup
@@ -196,7 +197,7 @@ func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active 
 	slices.SortFunc(items, func(a, b coord.Instance) int {
 		return cmp.Or(sortTimes[b.ID].Compare(sortTimes[a.ID]), strings.Compare(a.ID, b.ID))
 	})
-	dismissed := a.inbox.dismissedLimits(items)
+	dismissed := a.inbox.dismissals(items)
 	cards := make([]instance, 0, len(items))
 	for _, item := range items {
 		i := summary(item)

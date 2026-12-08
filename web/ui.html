@@ -369,10 +369,14 @@
         <button class="quiet" type="submit" aria-label="Rename {{.DisplayName}}" data-busy-label="Renaming…">Rename</button>
       </form>
       {{if .SessionID}}
-      {{if and (eq .Badge "limited") (not .Dismissed)}}
-      <form method="post" hx-post="/worker/{{.ID}}/dismiss-limit">
-        <input type="hidden" name="limit" value="{{.Limit}}">
+      {{if and .WaitKey (not .Dismissed)}}
+      <form method="post" hx-post="/worker/{{.ID}}/dismiss">
+        <input type="hidden" name="key" value="{{.WaitKey}}">
+        {{if eq .Badge "limited"}}
         <button class="quiet" type="submit" aria-label="Dismiss the usage limit for {{.DisplayName}} and move it to Waiting" title="Move to Waiting" data-busy-label="Dismissing…">Dismiss</button>
+        {{else}}
+        <button class="quiet" type="submit" aria-label="Defer {{.DisplayName}} and move it to Waiting" title="Move to Waiting" data-busy-label="Deferring…">Defer</button>
+        {{end}}
       </form>
       {{end}}
       <form method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-confirm="Stop {{.DisplayName}}?">

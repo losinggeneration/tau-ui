@@ -37,64 +37,94 @@ type inboxOrder struct {
 	generation string
 	entries    map[string]inboxEntry
 	// dismissed is keyed by session so it survives worker and Tau UI restarts.
-	dismissed     map[string]limitDismissal
+	dismissed     map[string]dismissal
 	dismissedPath string
 	hub           *eventHub
 }
 
-// limitDismissal records that the user moved a session's usage limit to Waiting.
-type limitDismissal struct {
-	Provider string    `json:"provider"`
+// dismissal records what the user moved a session to Waiting from: a usage
+// limit from Provider, or a deferred Input.
+type dismissal struct {
+	Provider string    `json:"provider,omitempty"`
+	Input    string    `json:"input,omitempty"`
 	At       time.Time `json:"at"`
 }
 
-// dismissalTTL drops records for sessions Tau no longer reports as limited.
+// dismissalTTL drops records for sessions Tau no longer reports as waiting.
 // It only needs to outlast a weekly provider quota and a long daemon outage.
 const dismissalTTL = 30 * 24 * time.Hour
 
 func dismissalOwner(i coord.Instance) string { return cmp.Or(i.SessionID, i.ID) }
 
-// limitKey names a session's wait on a provider. It leaves out the reset time
-// because Tau publishes a new one each time a retry hits the same limit.
-func limitKey(i coord.Instance) string {
-	if i.State != coord.StateUsageLimited {
-		return ""
+// waitKey names what a card asks of the user and can move to Waiting, or
+// nothing. A limit leaves out its reset time because Tau publishes a new one
+// each time a retry hits the same limit.
+func waitKey(i instance) string {
+	switch {
+	case i.Badge == "limited":
+		return dismissalOwner(i.Instance) + "/" + i.StateDetail.Provider
+	case instanceGroupIndex(i) == inputGroup:
+		return dismissalOwner(i.Instance) + "/" + i.Label
 	}
-	return dismissalOwner(i) + "/" + i.StateDetail.Provider
+	return ""
+}
+
+func linkLost(i coord.Instance) bool {
+	return i.LinkState != "" && i.LinkState != coord.LinkConnected
 }
 
 // endsDismissal reports whether a connected worker has finished its run. Other
 // states can be a blip inside the run: Tau reports working while it retries a
 // limit, and a disconnected worker's state is stale.
 func endsDismissal(i coord.Instance) bool {
-	if i.LinkState != "" && i.LinkState != coord.LinkConnected {
-		return false
-	}
-	return i.State == coord.StateAwaitingUser || i.State == coord.StateError
+	return !linkLost(i) && (i.State == coord.StateAwaitingUser || i.State == coord.StateError)
 }
 
-// dismissedLimits returns the workers sitting on a dismissed limit and forgets
-// dismissals whose run has ended.
-func (o *inboxOrder) dismissedLimits(items []coord.Instance) map[string]bool {
+// reconcile reports whether a worker still sits on what its session moved to
+// Waiting, and forgets a record that no longer applies. Caller holds mu.
+func (o *inboxOrder) reconcile(i coord.Instance) bool {
+	owner := dismissalOwner(i)
+	d, ok := o.dismissed[owner]
+	if !ok {
+		return false
+	}
+	var held, ended bool
+	switch {
+	case d.Input != "":
+		// Any change is news, but a disconnected worker's state is stale.
+		if !linkLost(i) {
+			card := summary(i)
+			held = instanceGroupIndex(card) == inputGroup && card.Label == d.Input
+			ended = !held
+		}
+	case endsDismissal(i), i.State == coord.StateUsageLimited && i.StateDetail.Provider != d.Provider:
+		ended = true
+	default:
+		// A dialog during the limit still needs an answer.
+		held = i.State == coord.StateUsageLimited && i.PendingInputs == 0
+	}
+	if ended {
+		delete(o.dismissed, owner)
+		o.saveDismissed()
+	}
+	return held
+}
+
+// dismissals returns the workers the user moved to Waiting and expires records
+// no worker holds.
+func (o *inboxOrder) dismissals(items []coord.Instance) map[string]bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	active := make(map[string]bool, len(o.dismissed))
-	limited := make(map[string]bool, len(o.dismissed))
-	changed := false
+	held := make(map[string]bool, len(o.dismissed))
 	for _, i := range items {
-		owner := dismissalOwner(i)
-		d, ok := o.dismissed[owner]
-		switch {
-		case !ok:
-		case endsDismissal(i), i.State == coord.StateUsageLimited && i.StateDetail.Provider != d.Provider:
-			delete(o.dismissed, owner)
-			changed = true
-		case i.State == coord.StateUsageLimited:
-			active[i.ID], limited[owner] = true, true
+		if o.reconcile(i) {
+			active[i.ID], held[dismissalOwner(i)] = true, true
 		}
 	}
+	changed := false
 	for owner, d := range o.dismissed {
-		if !limited[owner] && time.Since(d.At) > dismissalTTL {
+		if !held[owner] && time.Since(d.At) > dismissalTTL {
 			delete(o.dismissed, owner)
 			changed = true
 		}
@@ -105,13 +135,19 @@ func (o *inboxOrder) dismissedLimits(items []coord.Instance) map[string]bool {
 	return active
 }
 
-func (o *inboxOrder) dismissLimit(i coord.Instance) {
+func (o *inboxOrder) dismiss(card instance) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.dismissed == nil {
-		o.dismissed = make(map[string]limitDismissal)
+		o.dismissed = make(map[string]dismissal)
 	}
-	o.dismissed[dismissalOwner(i)] = limitDismissal{Provider: i.StateDetail.Provider, At: time.Now().UTC()}
+	d := dismissal{At: time.Now().UTC()}
+	if card.Badge == "limited" {
+		d.Provider = card.StateDetail.Provider
+	} else {
+		d.Input = card.Label
+	}
+	o.dismissed[dismissalOwner(card.Instance)] = d
 	o.saveDismissed()
 }
 
@@ -144,7 +180,7 @@ func (o *inboxOrder) loadDismissed(path string) {
 	}
 	if err != nil {
 		o.dismissed = nil
-		log.Printf("load dismissed usage limits: %v", err)
+		log.Printf("load dismissals: %v", err)
 	}
 }
 
@@ -164,25 +200,26 @@ func (o *inboxOrder) saveDismissed() {
 		err = os.Rename(o.dismissedPath+".tmp", o.dismissedPath)
 	}
 	if err != nil {
-		log.Printf("save dismissed usage limits: %v", err)
+		log.Printf("save dismissals: %v", err)
 	}
 }
 
-// dismissLimit moves a usage-limited worker to Waiting. A stale card names a
-// limit that has ended, so it changes nothing and the list refreshes.
-func (a app) dismissLimit(w http.ResponseWriter, r *http.Request) {
+// dismiss moves a worker's usage limit or input request to Waiting. A stale
+// card names one that has ended, so it changes nothing and the list refreshes.
+func (a app) dismiss(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	id, limit := r.PathValue("id"), r.PostForm.Get("limit")
+	id, key := r.PathValue("id"), r.PostForm.Get("key")
 	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		items, err := c.ListInstances(ctx)
 		if err != nil {
 			return err
 		}
-		at := slices.IndexFunc(items, func(i coord.Instance) bool { return i.ID == id })
-		if at >= 0 && limit != "" && limitKey(items[at]) == limit {
-			a.inbox.dismissLimit(items[at])
+		if at := slices.IndexFunc(items, func(i coord.Instance) bool { return i.ID == id }); at >= 0 {
+			if card := summary(items[at]); key != "" && card.WaitKey == key {
+				a.inbox.dismiss(card)
+			}
 		}
 		return nil
 	})
@@ -195,6 +232,7 @@ func (a app) dismissLimit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o *inboxOrder) apply(i coord.Instance, now time.Time) {
+	o.reconcile(i) // a run can start and finish between sidebar polls
 	status := statusOf(i)
 	if old, ok := o.entries[i.ID]; !ok || old.status != status {
 		o.entries[i.ID] = inboxEntry{status: status, since: now}
@@ -207,6 +245,7 @@ func (o *inboxOrder) baseline(generation string, items []coord.Instance) {
 	o.generation = generation
 	o.entries = make(map[string]inboxEntry, len(items))
 	for _, i := range items {
+		o.reconcile(i)
 		o.entries[i.ID] = inboxEntry{status: statusOf(i), since: i.LastActivity}
 	}
 }

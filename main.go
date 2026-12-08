@@ -234,7 +234,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	a := app{socket: socket, inbox: &inboxOrder{hub: hub}, restarts: newRestartWatch(), hub: hub, projectRoot: projectRoot}
 	a.restarts.hub = hub
 	if path, err := statePath("dismissed-limits.json"); err != nil {
-		log.Printf("find dismissed usage limits: %v", err)
+		log.Printf("find dismissals: %v", err)
 	} else {
 		a.inbox.loadDismissed(path)
 	}
@@ -257,7 +257,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("GET /worker/{id}/content", a.entryContent)
 	mux.HandleFunc("GET /code.css", codeCSS)
 	mux.HandleFunc("POST /worker/{id}/lifecycle", a.lifecycle)
-	mux.HandleFunc("POST /worker/{id}/dismiss-limit", a.dismissLimit)
+	mux.HandleFunc("POST /worker/{id}/dismiss", a.dismiss)
 	mux.HandleFunc("POST /worker/{id}/prompt", a.prompt)
 	mux.HandleFunc("POST /worker/{id}/queue/edit", a.editQueue)
 	mux.HandleFunc("POST /worker/{id}/queue/pause", a.pauseQueue)

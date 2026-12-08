@@ -409,7 +409,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	dismiss := func(limit string) string {
 		t.Helper()
-		if w := request(http.MethodPost, "/worker/limited/dismiss-limit", true, "http://example.com", url.Values{"limit": {limit}}); w.Code != http.StatusOK {
+		if w := request(http.MethodPost, "/worker/limited/dismiss", true, "http://example.com", url.Values{"key": {limit}}); w.Code != http.StatusOK {
 			t.Fatalf("dismiss: %d %s", w.Code, w.Body.String())
 		}
 		return request(http.MethodGet, "/instances", true, "", nil).Body.String()
@@ -417,10 +417,26 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if list := dismiss("an-ended-limit"); !strings.Contains(list, `data-instance-group="attention"`) {
 		t.Fatal("a stale dismissal shouldn't move the current limit")
 	}
-	list := dismiss(limitKey(testLimited))
+	list := dismiss(summary(testLimited).WaitKey)
 	workingAt, waitingAt := strings.Index(list, `data-instance-group="working"`), strings.Index(list, `data-instance-group="waiting"`)
-	if strings.Contains(list, `data-instance-group="attention"`) || workingAt < 0 || waitingAt < workingAt || strings.Index(list, `href="/worker/limited"`) < waitingAt || strings.Contains(list, `/worker/limited/dismiss-limit`) {
+	if strings.Contains(list, `data-instance-group="attention"`) || workingAt < 0 || waitingAt < workingAt || strings.Index(list, `href="/worker/limited"`) < waitingAt || strings.Contains(list, `/worker/limited/dismiss"`) {
 		t.Fatalf("dismissed limit should sit in Waiting below Working: %s", list)
+	}
+	_, ready, _ := strings.Cut(list, `id="card-worker"`)
+	ready, _, _ = strings.Cut(ready, `class="instance-card"`)
+	renameAt, deferAt, stopAt := strings.Index(ready, ">Rename<"), strings.Index(ready, ">Defer<"), strings.Index(ready, ">Stop<")
+	if renameAt < 0 || deferAt < renameAt || stopAt < deferAt {
+		t.Fatalf("Defer should sit between Rename and Stop: %s", ready)
+	}
+	_, after, _ := strings.Cut(ready, `hx-post="/worker/worker/dismiss">`)
+	_, after, _ = strings.Cut(after, `name="key" value="`)
+	key, _, _ := strings.Cut(after, `"`)
+	if w := request(http.MethodPost, "/worker/worker/dismiss", true, "http://example.com", url.Values{"key": {html.UnescapeString(key)}}); w.Code != http.StatusOK {
+		t.Fatalf("defer: %d %s", w.Code, w.Body.String())
+	}
+	list = request(http.MethodGet, "/instances", true, "", nil).Body.String()
+	if at := strings.Index(list, `data-instance-group="waiting"`); at < 0 || strings.Index(list, `href="/worker/worker"`) < at || strings.Contains(list, `/worker/worker/dismiss"`) {
+		t.Fatalf("deferred instance should sit in Waiting: %s", list)
 	}
 	w := request(http.MethodGet, "/worker/worker", true, "", nil)
 	for _, want := range []string{"<strong>Bold</strong>", `class="chroma"`, "Partial reply", "Approve changes", "notes.txt", "Reading lines", "Queued messages", "A pending follow-up", `name="id" value="queued-1" hx-post="/worker/worker/queue/pause"`} {
