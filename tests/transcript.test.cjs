@@ -328,3 +328,55 @@ test("the image viewer opens, zooms only oversized images, and closes on the bac
   click(image);
   assert.equal(classes.has("zoomed"), false, "an image that fits has nothing to zoom");
 });
+
+test("a message's copy button copies its Markdown, fetching the full text only for a preview", async () => {
+  const clicks = [];
+  const writes = [];
+  const requests = [];
+  let available = true;
+  const context = {
+    document: {
+      querySelector: () => null,
+      body: { addEventListener() {} },
+      addEventListener: (name, handler) => { if (name === "click") clicks.push(handler); },
+    },
+    location: { pathname: "/worker/w", href: "https://tau.example/worker/w" },
+    URL, Blob,
+    ClipboardItem: class { constructor(parts) { this.parts = parts; } },
+    navigator: { clipboard: {
+      writeText: async text => writes.push(text),
+      write: async ([item]) => writes.push(await (await item.parts["text/plain"]).text()),
+    } },
+    fetch: async url => {
+      requests.push(url.pathname + url.search);
+      return { ok: available, text: async () => "# Full reply\n\nIncludes the start." };
+    },
+  };
+  runInNewContext(script, context);
+  const notices = [];
+  context.toast = (...notice) => notices.push(notice);
+  const clickCopy = (text, full) => {
+    const button = {
+      dataset: { copyMessage: text },
+      closest: () => ({ querySelector: () => ({ dataset: { full } }) }),
+    };
+    return Promise.all(clicks.map(handler => handler({
+      target: { closest: selector => selector === "[data-copy-message]" ? button : null },
+    })));
+  };
+
+  const markdown = '**Older reply**\n\n<example> & "quotes"';
+  await clickCopy(markdown);
+  assert.deepEqual(writes, [markdown]);
+  assert.deepEqual(requests, []);
+
+  const full = "/worker/w/content?session=s&entry=old&part=text&index=1";
+  await clickCopy("preview", full);
+  assert.deepEqual(writes, [markdown, "# Full reply\n\nIncludes the start."]);
+  assert.deepEqual(requests, [`${full}&format=text`]);
+
+  available = false;
+  await clickCopy("preview", full);
+  assert.equal(writes.length, 2, "don't silently copy a partial message");
+  assert.deepEqual(notices, [["Message copied."], ["Message copied."], ["Couldn't copy the message.", true]]);
+});

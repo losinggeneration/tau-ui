@@ -951,6 +951,8 @@ function toggleImageZoom(event, viewer, image) {
 }
 
 document.addEventListener("click", event => {
+  const copy = event.target.closest?.("[data-copy-message]");
+  if (copy) return copyMessage(copy);
   const source = event.target.closest?.(".message-image");
   if (source) return openImage(source);
   const viewer = event.target.closest?.("#image-viewer");
@@ -976,6 +978,28 @@ controls?.addEventListener("input", event => {
     row.hidden = !row.textContent.toLowerCase().includes(query);
   }
 });
+
+async function copyMessage(button) {
+  try {
+    const full = button.closest(".message").querySelector(".message-content").dataset.full;
+    if (full) {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Clipboard unavailable");
+      const url = new URL(full, location.href);
+      url.searchParams.set("format", "text");
+      const content = fetch(url).then(async response => {
+        if (!response.ok) throw new Error("Message unavailable");
+        return new Blob([await response.text()], { type: "text/plain" });
+      });
+      // Start the clipboard write in the click handler, before the fetch finishes.
+      await Promise.all([content, navigator.clipboard.write([new ClipboardItem({ "text/plain": content })])]);
+    } else {
+      await navigator.clipboard.writeText(button.dataset.copyMessage);
+    }
+    toast("Message copied.");
+  } catch {
+    toast("Couldn't copy the message.", true);
+  }
+}
 
 async function copyLastReply(button) {
   const label = button.textContent;

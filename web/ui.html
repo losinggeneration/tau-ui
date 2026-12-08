@@ -543,7 +543,17 @@
 </article>
 {{else}}
 <article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
-  <div class="message-label">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else if eq .Role "error"}}Error{{else}}Session{{end}}{{if .Live}} · live{{end}}</div>
+  <div class="message-label">
+    <span>{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else if eq .Role "error"}}Error{{else}}Session{{end}}{{if .Live}} · live{{end}}</span>
+    {{if or .Text .Full}}
+    <button type="button" class="quiet copy-message" data-copy-message="{{if not .Full}}{{.Text}}{{end}}" aria-label="Copy message" title="Copy message">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="8" y="8" width="13" height="13" rx="2"/>
+        <path d="M16 4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2"/>
+      </svg>
+    </button>
+    {{end}}
+  </div>
   <div class="message-content" {{if .Full}}data-full="{{.Full}}"{{end}}>
     {{if eq .Role "error"}}<div class="message-text">{{.Text}}</div>{{else}}{{template "message-content" .}}{{end}}
     {{if .Full}}{{template "show-full" .Full}}{{end}}

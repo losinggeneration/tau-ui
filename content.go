@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -109,6 +111,17 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// The page shows this beside the button, so the preview stays for a retry.
 		explain(w, notice{Text: err.Error(), Error: true})
+		return
+	}
+	if q.Get("format") == "text" {
+		if content.Message.Text == "" {
+			http.Error(w, "This message has no text to copy.", http.StatusUnprocessableEntity)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		if _, err := io.WriteString(w, content.Message.Text); err != nil {
+			log.Printf("send message text: %v", err)
+		}
 		return
 	}
 	render(w, "content-expanded", content)

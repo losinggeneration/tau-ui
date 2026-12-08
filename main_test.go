@@ -439,7 +439,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Fatalf("deferred instance should sit in Waiting: %s", list)
 	}
 	w := request(http.MethodGet, "/worker/worker", true, "", nil)
-	for _, want := range []string{"<strong>Bold</strong>", `class="chroma"`, "Partial reply", "Approve changes", "notes.txt", "Reading lines", "Queued messages", "A pending follow-up", `name="id" value="queued-1" hx-post="/worker/worker/queue/pause"`} {
+	for _, want := range []string{"<strong>Bold</strong>", `class="chroma"`, `data-copy-message="**Bold**`, `data-copy-message="See this mockup"`, "Partial reply", "Approve changes", "notes.txt", "Reading lines", "Queued messages", "A pending follow-up", `name="id" value="queued-1" hx-post="/worker/worker/queue/pause"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Errorf("conversation missing %q", want)
 		}
@@ -451,8 +451,12 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Error("truncated live message should offer its full content instead of a notice")
 	}
 	expanded := request(http.MethodGet, "/worker/worker/content?session=session&entry=reply&live=message", true, "", nil)
-	if expanded.Code != 200 || !strings.Contains(expanded.Body.String(), "Start of reply. Partial reply") || !strings.Contains(expanded.Body.String(), "data-expanded") {
+	if expanded.Code != 200 || !strings.Contains(expanded.Body.String(), "<strong>Start of reply.</strong> Partial reply") || !strings.Contains(expanded.Body.String(), "data-expanded") {
 		t.Errorf("full live message: %d %s", expanded.Code, expanded.Body.String())
+	}
+	copied := request(http.MethodGet, "/worker/worker/content?session=session&entry=reply&live=message&format=text", true, "", nil)
+	if copied.Code != 200 || copied.Header().Get("Content-Type") != "text/plain; charset=utf-8" || copied.Body.String() != "**Start of reply.** Partial reply" {
+		t.Errorf("copy full live message: %d %s", copied.Code, copied.Body.String())
 	}
 	image := request(http.MethodGet, "/worker/worker/content?session=session&entry=photo&part=image&index=0", true, "", nil)
 	if image.Code != 200 || image.Header().Get("Content-Type") != "image/png" || !bytes.Equal(image.Body.Bytes(), testPNG) {
@@ -466,7 +470,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	fragment := request(http.MethodGet, "/worker/worker/history?session=session&before=previous", true, "", nil).Body.String()
 	previous := -1
-	for _, want := range []string{"Older prompt", "Checking files", "printf example", "command output", "Finished checking"} {
+	for _, want := range []string{`data-copy-message="Older prompt"`, "Checking files", "printf example", "command output", `data-copy-message="Finished checking"`} {
 		index := strings.Index(fragment, want)
 		if index <= previous {
 			t.Fatalf("transcript missing or out of order at %q: %s", want, fragment)
@@ -923,7 +927,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				case string(cmd.Args["image_index"]) == "0" && string(cmd.Args["entry_id"]) == `"photo"`:
 					data = []byte(base64.StdEncoding.EncodeToString(testPNG))
 				case string(cmd.Args["live_kind"]) == `"message"` && string(cmd.Args["entry_id"]) == `"reply"`:
-					data = []byte(`{"id":"reply","text":"Start of reply. Partial reply"}`)
+					data = []byte(`{"id":"reply","text":"**Start of reply.** Partial reply"}`)
 				default:
 					t.Errorf("unexpected content request: %s", f.Command)
 				}
