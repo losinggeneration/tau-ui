@@ -545,8 +545,8 @@
 <article class="message{{if .Live}} live-message{{end}}" data-role="{{.Role}}" id="{{.ID}}" data-entry="{{.ID}}" {{if .Live}}data-live{{end}}{{if .OOB}} hx-swap-oob="outerMorph"{{end}}>
   <div class="message-label">
     <span>{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else if eq .Role "error"}}Error{{else}}Session{{end}}{{if .Live}} · live{{end}}</span>
-    {{if or .Text .Full}}
-    <button type="button" class="quiet copy-message" data-copy-message="{{if not .Full}}{{.Text}}{{end}}" aria-label="Copy message" title="Copy message">
+    {{if or .CopyText .Full}}
+    <button type="button" class="quiet copy-message" data-copy-message="{{if not .Full}}{{.CopyText}}{{end}}" aria-label="Copy message" title="Copy message">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <rect x="8" y="8" width="13" height="13" rx="2"/>
         <path d="M16 4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2"/>
@@ -569,7 +569,13 @@
 
 {{define "message-content"}}
 {{if .Text}}<div class="message-text rendered-markdown" hx-ignore>{{markdown .Text}}</div>{{end}}
-{{range .Images}}<img class="message-image" id="{{requestID "image" .URL}}" src="{{.URL}}" alt="{{.Alt}}" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog">{{end}}
+{{range .Attachments}}
+  {{if .ImageURL}}<img class="message-image" id="{{requestID "image" .ImageURL}}" src="{{.ImageURL}}" alt="{{.Name}}" loading="lazy" decoding="async" tabindex="0" role="button" aria-haspopup="dialog">
+  {{else}}<figure class="message-attachment rendered-markdown" hx-ignore>
+    <figcaption>{{.Name}}</figcaption>
+    {{attachmentCode .Name .Text}}
+  </figure>{{end}}
+{{end}}
 {{end}}
 
 {{define "show-full"}}

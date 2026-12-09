@@ -114,12 +114,13 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if q.Get("format") == "text" {
-		if content.Message.Text == "" {
+		text := content.Message.CopyText()
+		if text == "" {
 			http.Error(w, "This message has no text to copy.", http.StatusUnprocessableEntity)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		if _, err := io.WriteString(w, content.Message.Text); err != nil {
+		if _, err := io.WriteString(w, text); err != nil {
 			log.Printf("send message text: %v", err)
 		}
 		return
@@ -174,7 +175,7 @@ func (src contentSource) expand(data []byte, args entryRequest, part string, ind
 		}
 	default:
 		if msg.Role == "user" {
-			view.Message = src.userMessage(args.Entry, msg)
+			view.Message = src.userMessage(args.Entry, msg, false)
 		} else {
 			view.Message.Text = messageText(msg)
 		}

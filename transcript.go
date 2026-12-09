@@ -17,7 +17,8 @@ import (
 
 type message struct {
 	ID, Role, Text, Full string
-	Images               []messageImage
+	Attachments          []messageAttachment
+	copyText             string
 	Live                 bool
 	Run                  *execution
 	// OOB morphs the row into its place on the page from a feed poll.
@@ -27,7 +28,10 @@ type message struct {
 	first, last int
 }
 
-type messageImage struct{ URL, Alt string }
+type messageAttachment struct{ Name, Text, ImageURL string }
+
+// CopyText returns the original message text, including any text attachment blocks.
+func (m message) CopyText() string { return cmp.Or(m.copyText, m.Text) }
 
 type contentSource struct{ Worker, Session string }
 
@@ -159,9 +163,10 @@ func toolOutput(msg sdk.Message) string {
 	return reason + "\n\n" + output
 }
 
+const fileMarkerPrefix = `<file name=`
+
 func imageMarker(text string) (string, bool) {
-	const prefix = `<file name=`
-	file, ok := strings.CutPrefix(text, prefix)
+	file, ok := strings.CutPrefix(text, fileMarkerPrefix)
 	if !ok {
 		return "", false
 	}
@@ -173,16 +178,34 @@ func imageMarker(text string) (string, bool) {
 	return alt, err == nil
 }
 
-func (src contentSource) userMessage(entry string, msg sdk.Message) message {
+// Tau stores each text attachment in its own block. A history preview can cut off the closing tag.
+func textAttachment(text string, preview bool) (messageAttachment, bool) {
+	file, ok := strings.CutPrefix(text, fileMarkerPrefix)
+	if !ok {
+		return messageAttachment{}, false
+	}
+	quoted, body, ok := strings.Cut(file, ">\n")
+	if !ok || !strings.HasPrefix(quoted, `"`) {
+		return messageAttachment{}, false
+	}
+	name, err := strconv.Unquote(quoted)
+	if err != nil || name == "" {
+		return messageAttachment{}, false
+	}
+	body, closed := strings.CutSuffix(body, "\n</file>")
+	return messageAttachment{Name: name, Text: body}, closed || preview
+}
+
+func (src contentSource) userMessage(entry string, msg sdk.Message, preview bool) message {
 	bubble := message{ID: "entry:" + entry, Role: "user"}
-	var text []string
+	var text, copyText []string
 	var imageIndex int
 	addImage := func(block ai.ContentBlock, alt string) {
 		if alt == "" {
 			alt = "Attached image"
 		}
 		if rasterMIME(block.MimeType) {
-			bubble.Images = append(bubble.Images, messageImage{src.link(entry, "", "image", &imageIndex), alt})
+			bubble.Attachments = append(bubble.Attachments, messageAttachment{Name: alt, ImageURL: src.link(entry, "", "image", &imageIndex)})
 		}
 		imageIndex++
 	}
@@ -195,7 +218,12 @@ func (src contentSource) userMessage(entry string, msg sdk.Message) message {
 				}
 			}
 			if strings.TrimSpace(block.Text) != "" {
-				text = append(text, block.Text)
+				copyText = append(copyText, block.Text)
+				if file, ok := textAttachment(block.Text, preview); ok {
+					bubble.Attachments = append(bubble.Attachments, file)
+				} else {
+					text = append(text, block.Text)
+				}
 			}
 		case ai.ContentBlockImage:
 			var alt string
@@ -216,6 +244,9 @@ func (src contentSource) userMessage(entry string, msg sdk.Message) message {
 		bubble.Text = strings.TrimSpace(msg.Text)
 	} else {
 		bubble.Text = strings.Join(text, "\n\n")
+		if len(copyText) != len(text) {
+			bubble.copyText = strings.Join(copyText, "\n\n")
+		}
 	}
 	return bubble
 }
@@ -237,11 +268,11 @@ func (src contentSource) transcript(entries []client.HistoryEntry, live liveActi
 		}
 		switch msg.Role {
 		case "user":
-			bubble := src.userMessage(entry.EntryID, msg)
+			bubble := src.userMessage(entry.EntryID, msg, entry.Truncated)
 			if entry.Truncated {
 				bubble.Full = src.link(entry.EntryID, "", "", nil)
 			}
-			if bubble.Text != "" || len(bubble.Images) != 0 || bubble.Full != "" {
+			if bubble.Text != "" || len(bubble.Attachments) != 0 || bubble.Full != "" {
 				out = append(out, bubble)
 			}
 		case "assistant":

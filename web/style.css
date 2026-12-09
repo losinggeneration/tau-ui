@@ -1231,6 +1231,20 @@ article.message,
 .message-content > * + .message-image,
 [data-expanded] > * + .message-image { margin-block-start: 0.45rem; }
 
+.message-attachment {
+  margin: 0.55rem 0 0;
+}
+
+.message-attachment figcaption {
+  color: var(--text-dim);
+  font: 0.8rem var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.message-attachment pre {
+  max-height: 24rem;
+}
+
 .show-full { margin-block-start: 0.4rem; }
 
 .message-text pre,

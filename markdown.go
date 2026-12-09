@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"html/template"
+	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
@@ -35,20 +37,44 @@ func renderFence(w util.BufWriter, source []byte, node ast.Node, entering bool) 
 		return ast.WalkContinue, nil
 	}
 	block := node.(*ast.FencedCodeBlock)
-	lexer := lexers.Get(string(block.Language(source)))
-	if lexer == nil {
-		lexer = lexers.Fallback
-	}
 	var code bytes.Buffer
 	for i := range block.Lines().Len() {
 		line := block.Lines().At(i)
 		code.Write(line.Value(source))
 	}
-	iter, err := chroma.Coalesce(lexer).Tokenise(nil, code.String())
-	if err == nil {
-		err = codeFormat.Format(w, codeStyle, iter)
+	lexer := lexers.Get(string(block.Language(source)))
+	if lexer == nil {
+		lexer = lexers.Fallback
 	}
-	return ast.WalkSkipChildren, err
+	return ast.WalkSkipChildren, writeCode(w, lexer, code.String())
+}
+
+func writeCode(w io.Writer, lexer chroma.Lexer, text string) error {
+	iter, err := chroma.Coalesce(lexer).Tokenise(nil, text)
+	if err != nil {
+		return err
+	}
+	return codeFormat.Format(w, codeStyle, iter)
+}
+
+func renderAttachmentCode(name, text string) template.HTML {
+	// ponytail: Show large files as plain text; highlight on demand if needed.
+	if len(text) <= 64<<10 {
+		lexer := lexers.Match(name)
+		if lexer == nil && strings.HasPrefix(text, "#!") {
+			line, _, _ := strings.Cut(text, "\n")
+			lexer = lexers.Analyse(line)
+		}
+		if lexer != nil {
+			var out bytes.Buffer
+			if err := writeCode(&out, lexer, text); err == nil {
+				return template.HTML(out.String())
+			} else {
+				log.Printf("highlight attachment: %v", err)
+			}
+		}
+	}
+	return template.HTML("<pre><code>" + template.HTMLEscapeString(text) + "</code></pre>")
 }
 
 func renderMarkdown(text string) template.HTML {
