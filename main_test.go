@@ -28,6 +28,7 @@ import (
 
 	"github.com/losinggeneration/tau/rpc/client"
 	"github.com/losinggeneration/tau/rpc/coord"
+	"github.com/losinggeneration/tau/sdk"
 )
 
 func TestCACertificateDownload(t *testing.T) {
@@ -598,6 +599,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 	queueJSON.Store(new(defaultQueue))
 	for _, check := range []struct{ path, want, absent string }{
 		{"/worker/worker", `id="session-chip"`, ""},
+		{"/worker/worker", `<span class="usage-label">5h</span>`, `>7d<`},
+		{"/worker/worker/feed?session=session", `id="usage-chips" class="usage-chips" data-open="session" aria-label="Claude usage limits, 5-hour limit 72% used" hx-swap-oob="outerMorph"`, ""},
 		{"/worker/worker/feed?session=session", `aria-label="Model and session controls" hx-swap-oob="outerMorph"`, `hx-swap-oob="true"`},
 		{"/worker/worker", `<details id="queue-panel" class="queue-panel mutation" >`, `hx-swap-oob="outerMorph"`},
 		{"/worker/worker/feed?session=session", `<details id="queue-panel" class="queue-panel mutation"  hx-swap-oob="outerMorph">`, `id="queue-update"`},
@@ -918,7 +921,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			}
 			switch cmd.Type {
 			case "get_snapshot":
-				reply.Result = json.RawMessage(`{"position":{"instance_id":"worker","epoch":"test","offset":4},"instance":{"instance_id":"worker","cwd":"/home/test/project","session_id":"session","pending_inputs":1},"state":{"session_id":"session","model":"anthropic/claude-opus-5-5","thinking_level":"medium","stats":{"model":"anthropic/claude-opus-5-5","thinking_level":"medium","context_used_pct":42,"context_window":200000,"total_tokens":84000},"is_streaming":true,"queue":` + *queueJSON.Load() + `},"history":{"before":"previous","entries":[{"entry_id":"photo","message":{"Role":"user","Content":[{"type":"text","text":"See this mockup"},{"type":"text","text":"<file name=\"mockup.png\">[image content]</file>"},{"type":"image","mimeType":"image/png"}]}},{"entry_id":"current","message":{"Role":"assistant","Content":[{"type":"text","text":"**Bold**\n\n<img src=x>\n\n` + "```" + `sh\necho \"hello\"\n` + "```" + `"}]}}]},"live":{"messages":[{"id":"reply","role":"assistant","text":"Partial reply","truncated":true}],"tools":[{"id":"live-read","name":"read","input":"{\"path\":\"notes.txt\"}","progress":"Reading lines"}]},"ui_requests":[{"id":"id","method":"confirm","title":"Approve changes"}]}`)
+				reply.Result = json.RawMessage(`{"position":{"instance_id":"worker","epoch":"test","offset":4},"instance":{"instance_id":"worker","cwd":"/home/test/project","session_id":"session","pending_inputs":1},"state":{"session_id":"session","model":"anthropic/claude-opus-5-5","thinking_level":"medium","stats":{"model":"anthropic/claude-opus-5-5","thinking_level":"medium","context_used_pct":42,"context_window":200000,"total_tokens":84000,"claude_quota":{"five_hour":{"used_pct":72.4,"remaining_pct":27.6,"resets_at":"2099-01-01T10:00:00Z"}}},"is_streaming":true,"queue":` + *queueJSON.Load() + `},"history":{"before":"previous","entries":[{"entry_id":"photo","message":{"Role":"user","Content":[{"type":"text","text":"See this mockup"},{"type":"text","text":"<file name=\"mockup.png\">[image content]</file>"},{"type":"image","mimeType":"image/png"}]}},{"entry_id":"current","message":{"Role":"assistant","Content":[{"type":"text","text":"**Bold**\n\n<img src=x>\n\n` + "```" + `sh\necho \"hello\"\n` + "```" + `"}]}}]},"live":{"messages":[{"id":"reply","role":"assistant","text":"Partial reply","truncated":true}],"tools":[{"id":"live-read","name":"read","input":"{\"path\":\"notes.txt\"}","progress":"Reading lines"}]},"ui_requests":[{"id":"id","method":"confirm","title":"Approve changes"}]}`)
 			case "get_history":
 				reply.Result = json.RawMessage(`{"entries":[{"entry_id":"previous","message":{"Role":"user","Text":"Older prompt"}},{"entry_id":"call","message":{"Role":"assistant","Text":"Checking filesFinished checking","Content":[{"type":"text","text":"Checking files"},{"type":"toolCall","id":"one","name":"bash","arguments":{"command":"printf example"}},{"type":"text","text":"Finished checking"}]}},{"entry_id":"res","message":{"Role":"toolResult","ToolCallID":"one","Text":"command output"}}]}`)
 			case "get_entry_content":
@@ -1174,5 +1177,22 @@ func TestInterruptSendsURLEncodedSession(t *testing.T) {
 	}
 	if !strings.Contains(string(page), `<form id="interrupt-form" hidden></form>`) {
 		t.Error("no empty form for the Interrupt button to belong to")
+	}
+}
+
+// A window the worker didn't report is unknown, so it's left out rather than
+// shown as 0% used.
+func TestQuotaSkipsMissingWindows(t *testing.T) {
+	var stats sdk.SessionStats
+	reply := `{"claude_quota":{"five_hour":{"used_pct":72.4,"remaining_pct":27.6,"resets_at":"2099-01-01T10:00:00Z"}}}`
+	if err := json.Unmarshal([]byte(reply), &stats); err != nil {
+		t.Fatal(err)
+	}
+	got := controlsView{Stats: &stats}.Quota()
+	if len(got) != 1 || got[0].Label != "5-hour limit" || got[0].Used != 72.4 || got[0].Level != "mid" {
+		t.Fatalf("Quota() = %+v", got)
+	}
+	if got := (controlsView{Stats: &sdk.SessionStats{}}).Quota(); got != nil {
+		t.Fatalf("no reading: Quota() = %+v", got)
 	}
 }

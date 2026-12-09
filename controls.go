@@ -156,6 +156,53 @@ func (v controlsView) Cost() string {
 	return fmt.Sprintf("$%.2f", v.Stats.Usage.Cost.Total)
 }
 
+type quotaWindow struct {
+	Label, Short, Level, Resets string
+	Used                        float64
+}
+
+// Quota lists the Claude limit windows from the worker's last reading.
+func (v controlsView) Quota() []quotaWindow {
+	if v.Stats == nil {
+		return nil
+	}
+	return quotaWindows(v.Stats.ClaudeQuota, time.Now())
+}
+
+// quotaWindows lists the windows Tau reported. A missing window is unknown,
+// not unused, so it's left out.
+func quotaWindows(q sdk.ClaudeQuota, now time.Time) []quotaWindow {
+	var out []quotaWindow
+	for _, w := range []struct {
+		label, short string
+		stats        sdk.ClaudeQuotaWindowStats
+	}{{"5-hour limit", "5h", q.FiveHour}, {"Weekly limit", "7d", q.Weekly}} {
+		if w.stats.ResetsAt.IsZero() {
+			continue
+		}
+		level := "low"
+		if w.stats.UsedPct > 80 {
+			level = "high"
+		} else if w.stats.UsedPct > 60 {
+			level = "mid"
+		}
+		out = append(out, quotaWindow{w.label, w.short, level, resetsText(w.stats.ResetsAt, now), w.stats.UsedPct})
+	}
+	return out
+}
+
+func resetsText(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	switch {
+	case !at.After(now):
+		return "Reset due"
+	case at.YearDay() == now.YearDay() && at.Year() == now.Year():
+		return "Resets " + at.Format("15:04")
+	default:
+		return "Resets " + at.Format("Mon Jan 2, 15:04")
+	}
+}
+
 func tokens(n int) string {
 	switch {
 	case n >= 1_000_000:

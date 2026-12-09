@@ -337,6 +337,8 @@ type feedView struct {
 	// Header chip: model, thinking level, and context use.
 	Model, Thinking string
 	ContextPct      float64
+	// Quota feeds the Claude limit chips beside the model chip.
+	Quota []quotaWindow
 	// Statuses are the plugins' status lines, ordered by key.
 	Statuses []string
 	// OOB swaps the header chip in from a feed poll.
@@ -398,6 +400,7 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected, af
 	}
 	if st := s.State.Stats; st != nil {
 		v.Model, v.Thinking, v.ContextPct = cmp.Or(st.Model, v.Model), cmp.Or(st.ThinkingLevel, v.Thinking), st.ContextUsedPct
+		v.Quota = quotaWindows(st.ClaudeQuota, time.Now())
 	}
 	if len(s.State.Queue) > 0 {
 		if err := json.Unmarshal(s.State.Queue, &v.Queue); err != nil {

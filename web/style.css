@@ -2309,6 +2309,80 @@ textarea.prompt,
 .context-meter[data-level="high"] > span { background: var(--danger); }
 .context-meter.wide { inline-size: 100%; margin-top: 0.35rem; }
 
+/* The Claude limit chips sit left of the model chip, stacked to its height. */
+.header-chips {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 65%;
+  margin-inline-start: auto;
+}
+
+.header-chips > .session-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  margin-inline-start: 0;
+}
+
+.usage-chips {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0;
+  font: inherit;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.usage-chips[hidden] { display: none; }
+
+.usage-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0 0.5rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+}
+
+.usage-label { color: var(--text-faint); }
+.usage-chip .context-meter { inline-size: 1.6rem; block-size: 0.3rem; }
+.usage-pct { min-inline-size: 4ch; text-align: end; font-variant-numeric: tabular-nums; }
+
+/* A phone shows the limits only in the expanded header, beside the title:
+   the back link and model chip keep the first row, and the title and the
+   limits share the second. */
+@media (max-width: 55.99rem), (max-width: 71.99rem) and (orientation: portrait) {
+  .header-chips { max-width: 55%; }
+  .workspace-header:not([data-expanded]) .usage-chips { display: none; }
+
+  .workspace-header[data-expanded] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    /* The chip spans the flexible column, so the limits' column is only as
+       wide as the limits and the title gets the rest of its row. */
+    grid-template-areas: "back chip chip" "title title usage";
+    column-gap: 0.5rem;
+  }
+
+  .workspace-header[data-expanded] .header-chips { display: contents; }
+  .workspace-header[data-expanded] a.back { grid-area: back; }
+  .workspace-header[data-expanded] .workspace-title { grid-area: title; min-width: 0; }
+  .workspace-header[data-expanded] .session-chip { grid-area: chip; justify-self: end; }
+  .workspace-header[data-expanded] .usage-chips { grid-area: usage; align-self: start; }
+}
+
 .more-button { font-size: 1.2rem; letter-spacing: 0.05em; }
 
 /* ---------- Slash command palette ---------- */
@@ -2440,6 +2514,8 @@ textarea.prompt,
   gap: 0.5rem;
   margin-top: 0.4rem;
 }
+
+.stat-grid.quota { grid-template-columns: 1fr 1fr; }
 
 .stat-grid > div {
   display: flex;

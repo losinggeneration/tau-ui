@@ -36,7 +36,7 @@
           {{if .CWD}}<p class="instance-path" title="{{.CWD}}">{{.CWD}}</p>{{end}}
           {{template "plugin-status" .Feed}}
         </div>
-        {{template "session-chip" .Feed}}
+        <div class="header-chips">{{template "usage-chips" .Feed}}{{template "session-chip" .Feed}}</div>
       </header>
       <div class="feed" id="scroll-feed" tabindex="0" aria-label="Conversation transcript">
         <div class="conversation">
@@ -410,7 +410,7 @@
 {{end}}
 
 {{define "feed"}}
-{{if .OOB}}{{template "session-chip" .}}{{template "plugin-status" .}}{{template "queue-panel" .}}{{end}}
+{{if .OOB}}{{template "usage-chips" .}}{{template "session-chip" .}}{{template "plugin-status" .}}{{template "queue-panel" .}}{{end}}
 <div class="feed-state" id="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}"{{if .Append}} hx-swap-oob="outerMorph"{{end}}>
 {{if .Error}}
   <p class="notice error" role="status">{{.Error}} Retrying automatically.</p>
@@ -614,6 +614,13 @@
 {{/* Plugins' status lines, as a terminal shows them under its prompt. */}}
 {{define "plugin-status"}}<p id="plugin-status" class="plugin-status" aria-label="Plugin status" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Statuses}}hidden{{end}}>{{range .Statuses}}<span>{{.}}</span>{{end}}</p>{{end}}
 
+{{/* Claude limits. A window Tau didn't report is left out, not shown as 0%. */}}
+{{define "usage-chips"}}
+<button type="button" id="usage-chips" class="usage-chips" data-open="session" aria-label="Claude usage limits{{range .Quota}}, {{.Label}} {{printf "%.0f" .Used}}% used{{end}}" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Quota}}hidden{{end}}>
+  {{range .Quota}}<span class="usage-chip" title="{{.Label}}: {{printf "%.0f" .Used}}% used. {{.Resets}}."><span class="usage-label">{{.Short}}</span><span class="context-meter" data-level="{{.Level}}" aria-hidden="true"><span data-used="{{printf "%.0f" .Used}}"></span></span><span class="usage-pct">{{printf "%.0f" .Used}}%</span></span>{{end}}
+</button>
+{{end}}
+
 {{define "session-chip"}}
 <button type="button" id="session-chip" class="session-chip" data-open="model" aria-label="Model and session controls" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Model}}hidden{{end}}>
   <span class="chip-model">{{.ModelShort}}</span>
@@ -642,6 +649,13 @@
     <span class="context-meter wide" aria-hidden="true"><span data-used="{{printf "%.0f" .ContextUsedPct}}"></span></span></div>
   <div><span class="stat-label">Cost</span><span class="stat-value">{{$.Cost}}</span></div>
   <div><span class="stat-label">Messages</span><span class="stat-value">{{.MessageCount}}</span></div>
+</div>
+{{end}}
+{{with .Quota}}
+<div class="stat-grid quota">
+  {{range .}}<div><span class="stat-label">{{.Label}}</span><span class="stat-value">{{printf "%.0f" .Used}}% used</span>
+    <span class="context-meter wide" data-level="{{.Level}}" aria-hidden="true"><span data-used="{{printf "%.0f" .Used}}"></span></span>
+    <span class="stat-label">{{.Resets}}</span></div>{{end}}
 </div>
 {{end}}
 
