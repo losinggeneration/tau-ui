@@ -42,6 +42,7 @@
   --off: #8a93a6;
   --danger: #ff7a7a;
   --danger-soft: rgba(255, 122, 122, 0.12);
+  --unsafe: #d4645c;      /* muted brick red, ~5:1 on --bg */
 
   --focus: #ffd98a;
 
@@ -498,18 +499,6 @@ a.instance.selected {
   border-color: rgba(242, 185, 75, 0.55);
 }
 
-a.instance[aria-current="page"]::before,
-a.instance.active::before,
-a.instance.selected::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 0.7rem;
-  bottom: 0.7rem;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
 
 .instance-main {
   display: flex;
@@ -594,6 +583,42 @@ a.instance .preview,
   height: 0.45rem;
   border-radius: 50%;
   background: currentColor;
+}
+
+/* An unsandboxed instance swaps the status dot for a warning sign. */
+.badge:has(> .badge-unsafe)::before {
+  display: none;
+}
+
+.badge-unsafe {
+  flex: none;
+  line-height: 1;
+}
+
+/* The selected preview's stripe. An unsandboxed card swaps it, and the
+   selected border, for red: the same fading stripe as Tau's messages. */
+a.instance[aria-current="page"]::before,
+.instance-card.unsafe > .instance::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 0.9rem;
+  bottom: 0.9rem;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
+.instance-card.unsafe > .instance {
+  border-color: rgba(212, 100, 92, 0.55);
+}
+
+.instance-card.unsafe > .instance::before {
+  background: linear-gradient(var(--unsafe), rgba(212, 100, 92, 0.2));
+}
+
+.eyebrow.unsafe {
+  color: var(--unsafe);
 }
 
 .badge[data-state="ready"] {
@@ -732,8 +757,10 @@ a.instance .preview,
 .project-dir-search-row { display: flex; gap: 0.5rem; margin-top: 0.3rem; }
 .project-dir-search-row input { min-width: 0; }
 .project-dir-advanced { margin-top: 0.5rem; }
-.project-dir-advanced > summary { cursor: pointer; color: var(--text-dim); }
-.project-dir-advanced > label { margin-top: 0.5rem; }
+.project-dir-advanced > summary,
+.start-advanced > summary { cursor: pointer; color: var(--text-dim); }
+.project-dir-advanced > label,
+.start-advanced > label { margin-top: 0.5rem; }
 
 /* ---------- Forms ---------- */
 

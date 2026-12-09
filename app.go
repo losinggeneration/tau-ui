@@ -1111,9 +1111,13 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 		result(w, "", errors.New("Enter an absolute project path on the Tau host."))
 		return
 	}
+	var opts []client.StartOption
+	if r.PostForm.Get("unsafe") != "" {
+		opts = append(opts, client.Unsafe())
+	}
 	var inst *coord.Instance
 	err := a.rpc(r, 22*time.Second, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
-		inst, err = c.StartInstance(ctx, cwd)
+		inst, err = c.StartInstance(ctx, cwd, opts...)
 		return err
 	})
 	if err != nil {

@@ -204,3 +204,19 @@ func TestRenameNeedsNoSession(t *testing.T) {
 		}
 	}
 }
+
+// An unsandboxed instance swaps its status dot for a warning and tints its card.
+func TestUnsafeCardMarked(t *testing.T) {
+	for _, unsafe := range []bool{false, true} {
+		var out strings.Builder
+		inst := coord.Instance{ID: "w", State: coord.StateAwaitingUser, LinkState: coord.LinkConnected, Unsafe: unsafe}
+		if err := pages.ExecuteTemplate(&out, "instance-card", summary(inst)); err != nil {
+			t.Fatal(err)
+		}
+		for _, mark := range []string{`class="instance-card unsafe"`, `title="Not sandboxed"`} {
+			if got := strings.Contains(out.String(), mark); got != unsafe {
+				t.Errorf("unsafe=%t: %s shown = %t", unsafe, mark, got)
+			}
+		}
+	}
+}

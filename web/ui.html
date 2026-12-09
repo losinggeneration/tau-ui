@@ -32,7 +32,7 @@
     <main class="workspace">
       <header class="workspace-header">
         {{if .Project}}<a class="back button quiet" href="/projects/{{.Project.ID}}">Projects</a>{{else}}<a class="back button quiet" href="/">Instances</a>{{end}}
-        <div class="workspace-title"><p class="eyebrow">Conversation</p><h1 id="workspace-name">{{.DisplayName}}</h1>
+        <div class="workspace-title">{{if .Registry.Current.Unsafe}}<p class="eyebrow unsafe" title="Not sandboxed">Conversation<span class="sr-only">, not sandboxed</span></p>{{else}}<p class="eyebrow">Conversation</p>{{end}}<h1 id="workspace-name">{{.DisplayName}}</h1>
           {{if .CWD}}<p class="instance-path" title="{{.CWD}}">{{.CWD}}</p>{{end}}
           {{template "plugin-status" .Feed}}
         </div>
@@ -217,6 +217,7 @@
         {{range .Start.Worktrees}}<option value="{{.Path}}"{{if eq $.Start.Selected .Path}} selected{{end}}>{{.Label}} - worktree - {{.Path}}</option>{{end}}
         <option value="">New worktree…</option>
       </select>
+      {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
@@ -224,6 +225,7 @@
     <form method="post" hx-post="/start" hx-target="#start-notice" hx-disable="find button">
       <input type="hidden" name="cwd" value="{{.Project.Path}}">
       <input type="hidden" name="project" value="{{.Project.ID}}">
+      {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
@@ -285,12 +287,20 @@
       <label for="directory">Project directory on the Tau host</label>
       <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
       <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace">Browse folders</button>
+      {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
   </details>
   {{end}}
 </div>
+{{end}}
+
+{{define "start-advanced"}}
+<details class="start-advanced">
+  <summary>Advanced</summary>
+  <label><input type="checkbox" name="unsafe" value="1"> Run without sandbox</label>
+</details>
 {{end}}
 
 {{define "projects"}}
@@ -331,14 +341,14 @@
 {{end}}
 
 {{define "instance-preview"}}
-  <div class="instance-main"><span class="instance-name">{{.DisplayName}}</span>{{if and .Outdated (ne .LinkState "exited") (not .Updatable)}}<span class="instance-outdated" role="img" aria-label="Out of date" title="Running an older Tau build. It can't be restarted from here right now.">⚠︎</span>{{end}}<span class="badge" data-state="{{.Badge}}" title="{{.Label}}"><span class="badge-label">{{.Label}}</span></span></div>
+  <div class="instance-main"><span class="instance-name">{{.DisplayName}}</span>{{if and .Outdated (ne .LinkState "exited") (not .Updatable)}}<span class="instance-outdated" role="img" aria-label="Out of date" title="Running an older Tau build. It can't be restarted from here right now.">⚠︎</span>{{end}}<span class="badge" data-state="{{.Badge}}" title="{{.Label}}">{{if .Unsafe}}<span class="badge-unsafe" role="img" aria-label="Not sandboxed" title="Not sandboxed">⚠︎</span>{{end}}<span class="badge-label">{{.Label}}</span></span></div>
   {{if and .Name .SessionName (ne .Name .SessionName)}}<span class="instance-path" title="Session: {{.SessionName}}">{{.SessionName}}</span>{{end}}
   {{if .CWD}}<span class="instance-path" title="{{.CWD}}">{{.CWD}}</span>{{end}}
   {{if .FirstPrompt}}<span class="preview">{{.FirstPrompt}}</span>{{end}}
 {{end}}
 
 {{define "instance-card"}}
-  <div class="instance-card" id="card-{{.ID}}">
+  <div class="instance-card{{if .Unsafe}} unsafe{{end}}" id="card-{{.ID}}">
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
     {{if and .SessionID .Restart}}
