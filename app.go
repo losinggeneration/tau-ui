@@ -72,7 +72,7 @@ func (i instance) DisplayName() string {
 	return cmp.Or(i.Name, i.SessionName, projectName(i.CWD))
 }
 
-// Running reports whether a restart could interrupt a run. An unknown state
+// Running reports whether a stop or restart could interrupt a run. An unknown state
 // counts because nothing says the worker is idle.
 func (i instance) Running() bool {
 	return i.Badge == "unknown" || i.Instance.Active()

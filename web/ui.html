@@ -389,7 +389,7 @@
         {{end}}
       </form>
       {{end}}
-      <form method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-confirm="Stop {{.DisplayName}}?">
+      <form method="post" hx-post="/worker/{{.ID}}/lifecycle" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Stop it anyway?"{{end}}>
         <input type="hidden" name="session" value="{{.SessionID}}">
         <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
         <input type="hidden" name="op" value="stop">

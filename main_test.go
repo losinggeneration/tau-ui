@@ -1067,7 +1067,8 @@ func TestOutdatedInstanceCard(t *testing.T) {
 	const (
 		button  = `class="instance-update"`
 		warning = `class="instance-outdated"`
-		confirm = `may have a run in progress`
+		confirm = `may have a run in progress. Restart it anyway?`
+		stop    = `may have a run in progress. Stop it anyway?`
 	)
 	current := coord.Instance{ID: "worker", CWD: "/test/project", SessionID: "session", State: coord.StateAwaitingUser}
 	outdated := current
@@ -1111,6 +1112,10 @@ func TestOutdatedInstanceCard(t *testing.T) {
 			}
 			if strings.Contains(got, confirm) != test.prompt {
 				t.Errorf("confirmation = %v, want %v: %s", !test.prompt, test.prompt, got)
+			}
+			// Stop asks under the same conditions, and only then.
+			if strings.Contains(got, stop) != test.prompt || strings.Contains(got, `hx-confirm="Stop`) {
+				t.Errorf("stop confirmation = %v, want %v: %s", !test.prompt, test.prompt, got)
 			}
 		})
 	}
