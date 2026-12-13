@@ -25,6 +25,14 @@ Tau UI is a personal project. I wrote it for my own use, and I have no desire to
 
 To start an instance outside Tau's sandbox, expand **Advanced** in **Start an instance** and select **Run without sandbox**. A daemon that itself runs inside a sandbox refuses this. An unsandboxed instance shows **⚠︎** in place of its status dot and a red edge on its card, and its conversation's **Conversation** label turns the same red.
 
+Tau's sandbox gives each instance a private `/tmp`, so a sandboxed instance can't read the files you attach until you share Tau UI's upload directory with it. Add this line to `~/.config/tau-sandbox/common`:
+
+```text
+/tmp/tau-ui ro
+```
+
+Tau UI creates `/tmp/tau-ui` when it starts. The sandbox skips paths that don't exist, so start Tau UI first, then restart any instance that was already running. If Tau UI runs with a different `TMPDIR`, use the `tau-ui` directory in there instead.
+
 The folder picker starts in the home directory of the user running Tau UI. Use **Search by folder name** to find subfolders at any depth below the current location. Search starts with the 10 most recently changed folders, then covers three levels of every folder before going deeper. Each search checks at most 1,000 directories, including non-matches, and skips `node_modules`, `vendor`, and `target`. To include those or hidden folders, expand **Advanced** under the search box. To browse a different directory, start Tau UI with `-project-root /path/to/projects`. The picker doesn't list symbolic links, and it lists hidden folders only when **Include hidden folders** is selected. You can still enter an absolute project path manually, including a path outside the browse root.
 
 Run the app as the same user as `tau daemon`. Pass `-socket /path/to/tau.sock` if the daemon uses a custom socket. By default Tau UI listens only on `127.0.0.1:8787`. Use `-listen` to choose another address, for example `-listen :8787` to accept connections from other hosts.

@@ -12,6 +12,30 @@ import (
 	"github.com/losinggeneration/tau/rpc/client"
 )
 
+// uploadRoot returns the private directory that holds uploads in transit,
+// creating it if needed. Tau's sandbox gives each instance its own /tmp, so
+// this directory has to be bound into it. It has a fixed path and is never
+// removed because a bind needs its source to exist when the instance starts
+// and follows that directory, not a later one with the same name.
+func uploadRoot() (string, error) {
+	root := filepath.Join(os.TempDir(), "tau-ui")
+	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", root)
+	}
+	// This also fails if another user got to the shared name first.
+	if err := os.Chmod(root, 0o700); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
 // uploadAttachments imports each uploaded file into the worker's active
 // session through a private temporary file, so file sizes are bounded only by
 // Tau, not by the 1 MiB RPC frame that attach_data would need. Tau UI runs as
@@ -21,7 +45,11 @@ func uploadAttachments(ctx context.Context, c *client.CoordinatedClient, worker 
 	if len(files) == 0 {
 		return nil, nil
 	}
-	dir, err := os.MkdirTemp("", "tau-ui-upload-")
+	root, err := uploadRoot()
+	if err != nil {
+		return nil, fmt.Errorf("prepare attachments: %w", err)
+	}
+	dir, err := os.MkdirTemp(root, "upload-")
 	if err != nil {
 		return nil, fmt.Errorf("prepare attachments: %w", err)
 	}

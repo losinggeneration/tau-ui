@@ -131,6 +131,10 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// Instances can only bind the directory if it exists before they start.
+	if _, err := uploadRoot(); err != nil {
+		log.Printf("prepare attachments: %v", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := serve(ctx, *listen, *tlsCert, *tlsKey, *socket, password, root, caCert); err != nil {

@@ -211,6 +211,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	t.Setenv("TMPDIR", dir)
 	socket := filepath.Join(dir, "c.sock")
 	ln, err := net.Listen("unix", socket)
 	if err != nil {
@@ -791,6 +792,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		if raw := string(<-commands); raw != fmt.Sprintf("attached notes-%d.txt: %d bytes", i, len(big)) {
 			t.Errorf("wrong attachment: %s", raw)
 		}
+	}
+	// A sandboxed instance binds this directory, so it outlives the upload.
+	if left, err := os.ReadDir(filepath.Join(dir, "tau-ui")); err != nil || len(left) != 0 {
+		t.Errorf("upload directory should stay, empty: %v, %v", left, err)
 	}
 	if raw := string(<-commands); !strings.Contains(raw, `"attachment_ids":["file-id","file-id","file-id","file-id","file-id","file-id"]`) {
 		t.Errorf("attachment missing in prompt RPC: %s", raw)
