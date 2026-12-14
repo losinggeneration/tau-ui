@@ -836,6 +836,49 @@ document.addEventListener("visibilitychange", () => {
   htmx.trigger(document.body, "conversationRefresh");
 });
 
+// ---------- Notifications ----------
+
+// The #changes stream closes while the page is hidden, which is when a
+// notification matters most, so this one is separate and stays open. A lock
+// keeps it to one tab per browser. Another tab takes over when that one closes.
+async function startNotifying() {
+  await navigator.serviceWorker.register("/sw.js");
+  const worker = await navigator.serviceWorker.ready;
+  await navigator.locks.request("tau-ui:notify", () => {
+    watchStops(worker);
+    return new Promise(() => {}); // Hold the lock until the tab closes.
+  });
+}
+
+function watchStops(worker) {
+  const stream = new EventSource("/events");
+  stream.addEventListener("instanceStopped", event => {
+    const { id, name, status } = JSON.parse(event.data);
+    worker.showNotification(name, {
+      body: status, icon: "/icon-192.png", data: `/worker/${encodeURIComponent(id)}`,
+      tag: id, renotify: true, // An instance's latest notification replaces its last one.
+    });
+  });
+  // The browser reopens a stream that drops, but not one that got an error status.
+  stream.addEventListener("error", () => {
+    if (stream.readyState === EventSource.CLOSED) setTimeout(watchStops, 5000, worker);
+  });
+}
+
+// The browser keeps the permission, so it's also the on and off switch. The
+// button only shows until it's answered. Plain HTTP beyond loopback has none of this.
+const notifyButton = document.querySelector("#notify");
+if (notifyButton && globalThis.isSecureContext && globalThis.Notification && navigator.serviceWorker && navigator.locks) {
+  const start = () => startNotifying().catch(() => report("Couldn't turn on notifications."));
+  notifyButton.hidden = Notification.permission !== "default";
+  if (Notification.permission === "granted") start();
+  notifyButton.addEventListener("click", async () => {
+    const permission = await Notification.requestPermission();
+    notifyButton.hidden = permission !== "default";
+    if (permission === "granted") start();
+  });
+}
+
 // ---------- Session controls ----------
 
 const controls = document.querySelector("#controls");

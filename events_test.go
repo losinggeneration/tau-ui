@@ -57,7 +57,7 @@ func TestEventHubNoticesAreScopedAndKept(t *testing.T) {
 	open, other := h.subscribe("w1"), h.subscribe("w2")
 	h.notice("w1", "Mode set.", false)
 	h.notice("w1", "Unknown mode.", true)
-	want := []string{`{"error":false,"text":"Mode set."}`, `{"error":true,"text":"Unknown mode."}`}
+	want := []streamNotice{{eventNotice, `{"error":false,"text":"Mode set."}`}, {eventNotice, `{"error":true,"text":"Unknown mode."}`}}
 	if _, got := open.take(); !slices.Equal(got, want) {
 		t.Errorf("w1 page got %v", got)
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -185,5 +186,60 @@ func TestInboxKeepsReadyTransitionTime(t *testing.T) {
 	}
 	if times := order.sortTimes("new-daemon", items); !times[newer.ID].Equal(newer.LastActivity) {
 		t.Fatalf("expected last activity as a fallback after a daemon restart: %v", times)
+	}
+}
+
+func TestLeavingWorkingNotifies(t *testing.T) {
+	working := coord.Instance{ID: "w", Name: "Build", SessionID: "s", State: coord.StateWorking}
+	with := func(change func(*coord.Instance)) coord.Instance {
+		i := working
+		change(&i)
+		return i
+	}
+	state := func(s string) coord.Instance { return with(func(i *coord.Instance) { i.State = s }) }
+	limited := with(func(i *coord.Instance) {
+		i.State, i.StateDetail = coord.StateUsageLimited, coord.StateDetail{Provider: "anthropic"}
+	})
+	for _, tc := range []struct {
+		name      string
+		from, to  coord.Instance
+		dismissed bool
+		want      string
+	}{
+		{name: "finished", from: working, to: state(coord.StateAwaitingUser), want: "awaiting user"},
+		{name: "finished after a retry", from: state(coord.StateRetrying), to: state(coord.StateAwaitingUser), want: "awaiting user"},
+		{name: "dialog", from: working, to: with(func(i *coord.Instance) { i.PendingInputs = 1 }), want: "needs input (1)"},
+		{name: "failed", from: working, to: state(coord.StateError), want: "error"},
+		{name: "paused", from: working, to: state(coord.StatePaused), want: "paused"},
+		{name: "lost", from: working, to: with(func(i *coord.Instance) { i.LinkState = "lost" }), want: "disconnected"},
+		{name: "exited", from: working, to: with(func(i *coord.Instance) { i.LinkState = coord.LinkExited }), want: "exited"},
+		{name: "limited", from: working, to: limited, want: "usage limit: anthropic"},
+		{name: "dismissed limit", from: working, to: limited, dismissed: true},
+		{name: "retrying", from: working, to: state(coord.StateRetrying)},
+		{name: "still working", from: working, to: working},
+		{name: "started", from: state(coord.StateAwaitingUser), to: working},
+		{name: "wasn't working", from: state(coord.StatePaused), to: state(coord.StateAwaitingUser)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := newEventHub()
+			list, conversation := hub.subscribe(""), hub.subscribe("w")
+			order := &inboxOrder{hub: hub}
+			if tc.dismissed {
+				order.dismiss(summary(limited))
+			}
+			order.baseline("daemon", []coord.Instance{tc.from})
+			order.apply(tc.to, time.Now())
+			order.apply(tc.to, time.Now()) // the same state again isn't news
+			var want []streamNotice
+			if tc.want != "" {
+				want = []streamNotice{{eventStopped, `{"id":"w","name":"Build","status":"` + tc.want + `"}`}}
+			}
+			if _, got := list.take(); !slices.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+			if _, got := conversation.take(); len(got) != 0 {
+				t.Errorf("conversation stream got %v", got)
+			}
+		})
 	}
 }

@@ -232,10 +232,17 @@ func (a app) dismiss(w http.ResponseWriter, r *http.Request) {
 }
 
 func (o *inboxOrder) apply(i coord.Instance, now time.Time) {
-	o.reconcile(i) // a run can start and finish between sidebar polls
+	held := o.reconcile(i) // a run can start and finish between sidebar polls
 	status := statusOf(i)
-	if old, ok := o.entries[i.ID]; !ok || old.status != status {
-		o.entries[i.ID] = inboxEntry{status: status, since: now}
+	old, ok := o.entries[i.ID]
+	if ok && old.status == status {
+		return
+	}
+	o.entries[i.ID] = inboxEntry{status: status, since: now}
+	wasWorking := ok && instanceGroupIndex(instance{Badge: old.status.badge}) == workingGroup
+	// A dismissed limit comes back after each retry, and the user has already seen it.
+	if card := summary(i); wasWorking && !held && instanceGroupIndex(card) != workingGroup {
+		o.hub.send(eventStopped, "", map[string]string{"id": i.ID, "name": card.DisplayName(), "status": card.Label})
 	}
 }
 

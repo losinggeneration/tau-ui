@@ -290,7 +290,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 		w.Header().Set("Content-Type", "application/manifest+json")
 		http.ServeFileFS(w, r, web, "web/app.webmanifest")
 	})
-	for _, asset := range []string{"htmx.min.js", "hx-sse.min.js", "style.css", "ui.js", "icon-192.png", "icon-512.png"} {
+	for _, asset := range []string{"htmx.min.js", "hx-sse.min.js", "style.css", "ui.js", "sw.js", "icon-192.png", "icon-512.png"} {
 		mux.HandleFunc("GET /"+asset, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFileFS(w, r, web, "web/"+asset)
 		})

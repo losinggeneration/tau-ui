@@ -16,6 +16,9 @@ const (
 	// eventNotice carries a plugin notification as JSON {text, error}. Unlike
 	// the refresh events, each one is sent, since it's shown once and gone.
 	eventNotice = "pluginNotice"
+	// eventStopped says an instance stopped working, as JSON {id, name, status}.
+	// Only /events carries it, which is where a page listens to notify.
+	eventStopped = "instanceStopped"
 
 	// eventGap bounds how often one page refetches. Streaming output sends an
 	// event per chunk, and each event only means "refetch".
@@ -35,9 +38,12 @@ type eventSub struct {
 	worker  string
 	mu      sync.Mutex
 	pending map[string]bool
-	notices []string
+	notices []streamNotice
 	wake    chan struct{}
 }
+
+// streamNotice is an event with JSON data, sent once.
+type streamNotice struct{ event, data string }
 
 func newEventHub() *eventHub { return &eventHub{subs: make(map[*eventSub]struct{})} }
 
@@ -65,10 +71,19 @@ func (h *eventHub) publish(name, worker string) {
 // notice sends a plugin notification to pages showing worker. A page that
 // isn't open misses it, as a terminal that isn't attached would.
 func (h *eventHub) notice(worker, text string, failed bool) {
-	if h == nil || worker == "" || text == "" {
+	if worker == "" || text == "" {
 		return
 	}
-	data, _ := json.Marshal(map[string]any{"text": text, "error": failed})
+	h.send(eventNotice, worker, map[string]any{"text": text, "error": failed})
+}
+
+// send queues an event for the streams opened for worker. An empty worker
+// means the streams with no conversation open.
+func (h *eventHub) send(event, worker string, v any) {
+	if h == nil {
+		return
+	}
+	data, _ := json.Marshal(v)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for s := range h.subs {
@@ -77,7 +92,7 @@ func (h *eventHub) notice(worker, text string, failed bool) {
 		}
 		s.mu.Lock()
 		// ponytail: drops the oldest past 20, a page that stalls that long has lost them anyway.
-		s.notices = append(s.notices, string(data))
+		s.notices = append(s.notices, streamNotice{event, string(data)})
 		if len(s.notices) > 20 {
 			s.notices = s.notices[len(s.notices)-20:]
 		}
@@ -103,7 +118,7 @@ func (h *eventHub) unsubscribe(s *eventSub) {
 	h.mu.Unlock()
 }
 
-func (s *eventSub) take() (names, notices []string) {
+func (s *eventSub) take() (names []string, notices []streamNotice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	names = make([]string, 0, len(s.pending))
@@ -154,8 +169,8 @@ func (a app) events(w http.ResponseWriter, r *http.Request) {
 			for _, name := range names {
 				send(name)
 			}
-			for _, data := range notices {
-				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventNotice, data)
+			for _, n := range notices {
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", n.event, n.data)
 			}
 		}
 		if err := rc.Flush(); err != nil {

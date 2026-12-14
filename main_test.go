@@ -333,6 +333,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/feed?session=session&after=current", `<hx-partial hx-target="#live" hx-swap="innerMorph">`},
 		{"/htmx.min.js", "htmx"},
 		{"/hx-sse.min.js", `registerExtension("sse"`},
+		{"/sw.js", "notificationclick"},
+		{"/", `id="notify"`},
 		{"/", `"extensions":"sse"`},
 		{"/", `<div id="changes" hx-sse:connect="/events" hidden></div>`},
 		{"/worker/worker", `<div id="changes" hx-sse:connect="/worker/worker/events" hidden></div>`},
