@@ -29,8 +29,8 @@ func restartSupported(c *client.CoordinatedClient) bool {
 	return slices.Contains(c.Welcome().Operations, coord.OperationSavedSessionLaunch)
 }
 
-// lifecycle stops or restarts one worker. No step is retried: a mutation
-// whose outcome is unknown is reported, never resent.
+// lifecycle stops, restarts, or resumes one worker. No step is retried: a
+// mutation whose outcome is unknown is reported, never resent.
 func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
@@ -127,6 +127,16 @@ func stopWorker(ctx context.Context, c *client.CoordinatedClient, target coord.I
 	return nil
 }
 
+func savedSessionStartOptions(c *client.CoordinatedClient, target coord.Instance) ([]client.StartOption, error) {
+	if !target.Unsafe {
+		return nil, nil
+	}
+	if !slices.Contains(c.Welcome().Operations, coord.TypeStartUnsafeInstance) {
+		return nil, errors.New("This Tau daemon can't launch saved sessions without the sandbox.")
+	}
+	return []client.StartOption{client.Unsafe()}, nil
+}
+
 func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coord.Instance) (*coord.Instance, error) {
 	// Check that the daemon can resume the session before stopping anything.
 	if !restartSupported(c) {
@@ -134,6 +144,10 @@ func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coor
 	}
 	if target.SessionID == "" || !filepath.IsAbs(target.CWD) {
 		return nil, errors.New("This instance has no saved session to resume. Nothing was stopped.")
+	}
+	opts, err := savedSessionStartOptions(c, target)
+	if err != nil {
+		return nil, fmt.Errorf("%w Nothing was stopped.", err)
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, restartStopBudget)
 	defer cancel()
@@ -146,7 +160,7 @@ func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coor
 	if err := waitExit(stopCtx, c, target.ID); err != nil {
 		return nil, fmt.Errorf("Tau accepted the restart, but the worker hasn't exited yet (%v). Session %s was not resumed; check the instance list before opening it.", err, target.SessionID)
 	}
-	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name)
+	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		// Don't wrap: result would replace this with the generic notice.
 		return nil, fmt.Errorf("The worker stopped, but Tau may or may not have resumed session %s. Check the instance list before trying again. Nothing was resent.", target.SessionID)
@@ -188,7 +202,11 @@ func resumeWorker(ctx context.Context, c *client.CoordinatedClient, target coord
 	if target.SessionID == "" || !filepath.IsAbs(target.CWD) {
 		return nil, errors.New("This instance has no saved session to resume.")
 	}
-	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name)
+	opts, err := savedSessionStartOptions(c, target)
+	if err != nil {
+		return nil, fmt.Errorf("%w Nothing was started.", err)
+	}
+	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		// Don't wrap: result would replace this with the generic notice.
 		return nil, fmt.Errorf("Tau may or may not have resumed session %s. Check the instance list before trying again.", target.SessionID)

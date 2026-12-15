@@ -32,9 +32,10 @@ func TestDisplayNamePrefersSessionName(t *testing.T) {
 
 // nameCoordinator is a fake coordinator holding one renameable worker.
 type nameCoordinator struct {
-	mu        sync.Mutex
-	inst      coord.Instance
-	restarted *string // name sent with the restart launch
+	mu            sync.Mutex
+	inst          coord.Instance
+	noUnsafeStart bool
+	launched      *coord.Instance
 }
 
 func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
@@ -44,6 +45,11 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		return
 	}
 	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch}
+	n.mu.Lock()
+	if !n.noUnsafeStart {
+		ops = append(ops, coord.TypeStartUnsafeInstance)
+	}
+	n.mu.Unlock()
 	if link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: ops}) != nil {
 		return
 	}
@@ -60,10 +66,9 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		case coord.TypeStopInstance:
 			n.inst.LinkState = coord.LinkExited
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
-		case coord.TypeStartInstance:
-			n.restarted = &f.Name
-			n.inst.LinkState = coord.LinkConnected
-			reply.Instance = &coord.Instance{ID: "restarted", Name: f.Name, CWD: f.CWD, SessionID: f.SessionID}
+		case coord.TypeStartInstance, coord.TypeStartUnsafeInstance:
+			reply.Instance = &coord.Instance{ID: "replacement", Name: f.Name, CWD: f.CWD, SessionID: f.SessionID, Unsafe: f.Type == coord.TypeStartUnsafeInstance}
+			n.launched = reply.Instance
 		case coord.TypeCommand:
 			var cmd struct {
 				Type string
@@ -113,8 +118,7 @@ func TestInstanceNameLifecycle(t *testing.T) {
 	}()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	h := newApp(t.Context(), socket, "test-password", dir, nil)
-	do := func(method, path string, form url.Values) *httptest.ResponseRecorder {
-		t.Helper()
+	request := func(method, path string, form url.Values) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 		r.SetBasicAuth("tau", "test-password")
 		if method == http.MethodPost {
@@ -124,6 +128,11 @@ func TestInstanceNameLifecycle(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
+		return w
+	}
+	do := func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		t.Helper()
+		w := request(method, path, form)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s %s = %d: %s", method, path, w.Code, w.Body)
 		}
@@ -164,12 +173,57 @@ func TestInstanceNameLifecycle(t *testing.T) {
 		t.Errorf("rejected rename changed the name to %q", kept)
 	}
 
-	do(http.MethodPost, "/worker/worker/lifecycle", url.Values{"op": {"restart"}, "session": {"session"}})
-	fake.mu.Lock()
-	restarted := fake.restarted
-	fake.mu.Unlock()
-	if restarted == nil || *restarted != "Auth agent" {
-		t.Errorf("restart launched with name %v", restarted)
+	for _, op := range []string{"restart", "resume"} {
+		for _, test := range []struct {
+			name          string
+			unsafe        bool
+			noUnsafeStart bool
+		}{
+			{name: "sandboxed"},
+			{name: "unsandboxed", unsafe: true},
+			{name: "daemon cannot start unsandboxed", unsafe: true, noUnsafeStart: true},
+		} {
+			t.Run(op+"/"+test.name, func(t *testing.T) {
+				fake.mu.Lock()
+				original := fake.inst
+				fake.inst.Unsafe = test.unsafe
+				if op == "resume" {
+					fake.inst.LinkState = coord.LinkExited
+				}
+				before := fake.inst.LinkState
+				fake.noUnsafeStart = test.noUnsafeStart
+				fake.launched = nil
+				fake.mu.Unlock()
+				t.Cleanup(func() {
+					fake.mu.Lock()
+					fake.inst = original
+					fake.noUnsafeStart = false
+					fake.mu.Unlock()
+				})
+				w := request(http.MethodPost, "/worker/worker/lifecycle", url.Values{"op": {op}, "session": {"session"}})
+				fake.mu.Lock()
+				launched, state := fake.launched, fake.inst.LinkState
+				fake.mu.Unlock()
+				if test.noUnsafeStart {
+					if w.Code != http.StatusUnprocessableEntity || launched != nil || state != before || !strings.Contains(w.Body.String(), "without the sandbox") {
+						t.Fatalf("%s should leave the original worker unchanged: replacement=%+v, state=%q, response=%s", op, launched, state, w.Body)
+					}
+					return
+				}
+				if w.Code != http.StatusOK || launched == nil {
+					t.Fatalf("no replacement launched: status=%d, response=%s", w.Code, w.Body)
+				}
+				if got := w.Header().Get("HX-Redirect"); op == "resume" && got != "/worker/replacement" {
+					t.Errorf("resume redirect = %q, want /worker/replacement", got)
+				}
+				if launched.Name != "Auth agent" || launched.SessionID != "session" || launched.CWD != "/work/repo" {
+					t.Errorf("%s changed the instance name, session or working directory: %+v", op, launched)
+				}
+				if launched.Unsafe != test.unsafe {
+					t.Errorf("replacement unsafe = %t, want %t", launched.Unsafe, test.unsafe)
+				}
+			})
+		}
 	}
 
 	if w := rename(""); !strings.Contains(w.Body.String(), "Instance name cleared.") {
