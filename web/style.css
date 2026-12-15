@@ -2074,6 +2074,12 @@ textarea.prompt,
   border-top: 1px solid var(--line);
 }
 
+.queue-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+}
+
 .queue-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;

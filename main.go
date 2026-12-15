@@ -266,6 +266,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("POST /worker/{id}/prompt", a.prompt)
 	mux.HandleFunc("POST /worker/{id}/queue/edit", a.editQueue)
 	mux.HandleFunc("POST /worker/{id}/queue/pause", a.pauseQueue)
+	mux.HandleFunc("POST /worker/{id}/queue/remove", a.removeQueuedMessage)
 	mux.HandleFunc("POST /worker/{id}/queue/resume", a.resumeQueue)
 	mux.HandleFunc("POST /worker/{id}/interrupt", a.interrupt)
 	mux.HandleFunc("POST /worker/{id}/answer", a.answer)

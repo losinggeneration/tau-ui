@@ -299,6 +299,7 @@ type queueView struct {
 	FollowUp       int                `json:"follow_up"`
 	SteeringPaused bool               `json:"steering_paused"`
 	FollowUpPaused bool               `json:"follow_up_paused"`
+	CanRemove      bool               `json:"can_remove"`
 	Items          []sdk.QueuedPrompt `json:"items"`
 }
 
@@ -793,6 +794,23 @@ func (a app) resumeQueue(w http.ResponseWriter, r *http.Request) {
 		return resumeQueues(ctx, c, worker, session, queues)
 	})
 	result(w, "Queue resumed.", err)
+}
+
+func (a app) removeQueuedMessage(w http.ResponseWriter, r *http.Request) {
+	if !form(w, r) {
+		return
+	}
+	session, id := r.PostForm.Get("session"), r.PostForm.Get("id")
+	if strings.TrimSpace(session) == "" || strings.TrimSpace(id) == "" {
+		result(w, "", errors.New("Choose a queued message to remove."))
+		return
+	}
+	args := map[string]string{"expected_session_id": session, "id": id}
+	err := a.command(r, "remove_queued_message", args, "")
+	if errors.Is(err, client.ErrOutcomeUnknown) {
+		err = errors.New("Could not confirm removal. Check the queue before trying again.")
+	}
+	result(w, "Queued message removed.", err)
 }
 
 // editQueue saves the dialog and resumes what it paused. Tau replaces a

@@ -515,7 +515,10 @@
   {{range .Items}}
   <li id="queued-{{.ID}}">
     <div><p class="eyebrow">{{if eq .Kind "steer"}}Steering{{else}}Follow-up{{end}}</p><p class="queue-preview">{{or .Text "Message with no text"}}</p></div>
-    {{if .Editable}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/pause" hx-target="#queue-editor-body">Edit</button>{{end}}
+    {{if or .Editable (and $.Queue.CanRemove .ID)}}<div class="queue-actions">
+      {{if .Editable}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/pause" hx-target="#queue-editor-body">Edit</button>{{end}}
+      {{if and $.Queue.CanRemove .ID}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/remove" hx-target="#notice" hx-confirm="Remove this queued message?" hx-disable="this">Remove</button>{{end}}
+    </div>{{end}}
   </li>
   {{end}}
 </ul>

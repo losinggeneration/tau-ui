@@ -594,6 +594,28 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Errorf("older worker dialog: %s", w.Body.String())
 	}
 
+	// Wait for the worker to confirm removal, including for non-editable items.
+	setQueue(`"can_remove":true,`+bothPaused, `{"id":"readonly","kind":"follow_up","editable":false,"text":"Preview only"}`)
+	page := request(http.MethodGet, "/worker/worker/feed?session=session", true, "", nil).Body.String()
+	if !strings.Contains(page, `name="id" value="readonly" hx-post="/worker/worker/queue/remove"`) || strings.Contains(page, `name="id" value="readonly" hx-post="/worker/worker/queue/pause"`) {
+		t.Fatal("a message that can't be edited should still offer Remove")
+	}
+	w = queuePost("remove", url.Values{"id": {"readonly"}})
+	expectQueueCommands("remove_queued_message:readonly")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Queued message removed.") {
+		t.Fatalf("remove: %d %s", w.Code, w.Body.String())
+	}
+	w = queuePost("remove", url.Values{"id": {"gone"}})
+	expectQueueCommands("remove_queued_message:gone")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Nothing was removed.") {
+		t.Fatalf("stale remove: %d %s", w.Code, w.Body.String())
+	}
+	w = queuePost("remove", url.Values{})
+	expectQueueCommands()
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("remove without an ID: %d %s", w.Code, w.Body.String())
+	}
+
 	// A paused, empty queue must stay visible or nothing can resume it.
 	queueJSON.Store(new(`{"steering":0,"follow_up":0,"follow_up_paused":true,"items":[]}`))
 	if page := request(http.MethodGet, "/worker/worker", true, "", nil).Body.String(); !strings.Contains(page, "data-queue-resume") || strings.Contains(page, `class="queue-panel mutation" hidden`) {
@@ -607,7 +629,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/feed?session=session", `aria-label="Model and session controls" hx-swap-oob="outerMorph"`, `hx-swap-oob="true"`},
 		{"/worker/worker", `<details id="queue-panel" class="queue-panel mutation" >`, `hx-swap-oob="outerMorph"`},
 		{"/worker/worker/feed?session=session", `<details id="queue-panel" class="queue-panel mutation"  hx-swap-oob="outerMorph">`, `id="queue-update"`},
-		{"/worker/worker/feed?session=session", `<li id="queued-queued-1">`, ""},
+		{"/worker/worker/feed?session=session", `<li id="queued-queued-1">`, `/queue/remove"`},
 		{"/worker/worker/controls?tab=session&session=session", "$1.37", ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="Controls work"`, ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="all" selected`, ""},
@@ -973,6 +995,16 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"queue_changed","message":"Your edit was not sent."}}`)
 				} else {
 					commands <- f.Command
+					reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
+				}
+			case "remove_queued_message":
+				if string(cmd.Args["expected_session_id"]) != `"session"` {
+					t.Errorf("removal missing session guard: %s", f.Command)
+				}
+				commands <- f.Command
+				if string(cmd.Args["id"]) == `"gone"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"queue_changed","message":"That message has already left the queue or changed. Nothing was removed."}}`)
+				} else {
 					reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 				}
 			case "pause_queue", "resume_queue":
