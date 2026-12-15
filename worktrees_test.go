@@ -499,6 +499,16 @@ func TestCreateWorktree(t *testing.T) {
 		t.Errorf("started instance cwd = %q, want %q", gotCWD, target)
 	}
 
+	// "Run without sandbox" from the start panel carries over to the new
+	// worktree's instance.
+	w = post("/projects/"+id+"/worktrees", url.Values{"name": {"unsafe"}, "dir": {alpha + ".branches"}, "unsafe": {"1"}})
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") != wantRedirect {
+		t.Fatalf("unsafe create = %d %q %s", w.Code, w.Header().Get("HX-Redirect"), w.Body.String())
+	}
+	if gotCWD, want := <-started, "unsafe:"+filepath.Join(alpha+".branches", "unsafe"); gotCWD != want {
+		t.Errorf("unsafe started instance = %q, want %q", gotCWD, want)
+	}
+
 	// The location is remembered for the next dialog.
 	if got := storedProjects(t, state)[id].WorktreeDir; got != alpha+".branches" {
 		t.Errorf("stored worktree dir = %q", got)
@@ -739,7 +749,7 @@ func TestProjectPageWithWorktrees(t *testing.T) {
 		`<option value="">New worktree…</option>`,
 		`data-open-wt-dialog`,
 		`id="wt-dialog"`,
-		`hx-post="/projects/abc/worktrees"`,
+		`hx-post="/projects/abc/worktrees" hx-include=".start-panel [name=unsafe]"`,
 		`name="dir" value="/tmp/alpha.branches"`,
 	} {
 		if !strings.Contains(got, want) {

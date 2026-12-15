@@ -246,7 +246,7 @@
       <h2 id="wt-dialog-title">New worktree for {{.Project.Name}}</h2>
       <button type="button" class="quiet" data-close-wt-dialog>Cancel</button>
     </header>
-    <form method="post" hx-post="/projects/{{.Project.ID}}/worktrees" hx-target="#wt-notice" hx-disable="find button">
+    <form method="post" hx-post="/projects/{{.Project.ID}}/worktrees" hx-include=".start-panel [name=unsafe]" hx-target="#wt-notice" hx-disable="find button">
       <label for="wt-name">Worktree name
         <input id="wt-name" name="name" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off" required>
       </label>

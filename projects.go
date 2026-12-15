@@ -659,7 +659,7 @@ func (a app) createWorktree(w http.ResponseWriter, r *http.Request) {
 	a.projects.setWorktreeDir(p.ID, dir)
 	var inst *coord.Instance
 	err := a.rpc(r, 22*time.Second, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
-		inst, err = c.StartInstance(ctx, target)
+		inst, err = c.StartInstance(ctx, target, startOptions(r)...)
 		return err
 	})
 	if err != nil {

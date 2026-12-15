@@ -867,7 +867,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 		t.Error(err)
 		return
 	}
-	if err := link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: []string{coord.OperationSavedSessionLaunch}}); err != nil {
+	if err := link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: []string{coord.OperationSavedSessionLaunch, coord.TypeStartUnsafeInstance}}); err != nil {
 		t.Error(err)
 		return
 	}
@@ -898,6 +898,14 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			}
 			stopped = true
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
+		case coord.TypeStartUnsafeInstance:
+			cwd, err := json.Marshal("unsafe:" + f.CWD)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			commands <- cwd
+			reply.Instance = &coord.Instance{ID: "started", CWD: f.CWD, Unsafe: true}
 		case coord.TypeStartInstance:
 			if f.SessionID == "" {
 				cwd, err := json.Marshal(f.CWD)
