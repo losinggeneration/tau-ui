@@ -219,7 +219,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	commands := make(chan json.RawMessage, 16)
 	var modelJSON atomic.Pointer[string]
-	modelJSON.Store(new(`"anthropic/claude-opus-5-5"`))
+	modelJSON.Store(new(`"claude-agent/opus"`))
 	const defaultQueue = `{"steering":0,"follow_up":1,"items":[{"id":"queued-1","kind":"follow_up","editable":true,"text":"A pending follow-up"}]}`
 	var queueJSON atomic.Pointer[string]
 	queueJSON.Store(new(defaultQueue))
@@ -624,13 +624,14 @@ func TestHTTPToCoordinator(t *testing.T) {
 	queueJSON.Store(new(defaultQueue))
 	for _, check := range []struct{ path, want, absent string }{
 		{"/worker/worker", `id="session-chip"`, ""},
-		{"/worker/worker", `<span class="usage-label">5h</span>`, `>7d<`},
-		{"/worker/worker/feed?session=session", `id="usage-chips" class="usage-chips" data-open="session" aria-label="Claude usage limits, 5-hour limit 72% used" hx-swap-oob="outerMorph"`, ""},
+		{"/worker/worker", `<span class="usage-label">5h</span>`, ""},
+		{"/worker/worker/feed?session=session", `id="usage-chips" class="usage-chips" data-open="session" aria-label="Claude usage limits, 5-hour limit 72% used, Weekly limit 31% used" hx-swap-oob="outerMorph"`, ""},
 		{"/worker/worker/feed?session=session", `aria-label="Model and session controls" hx-swap-oob="outerMorph"`, `hx-swap-oob="true"`},
 		{"/worker/worker", `<details id="queue-panel" class="queue-panel mutation" >`, `hx-swap-oob="outerMorph"`},
 		{"/worker/worker/feed?session=session", `<details id="queue-panel" class="queue-panel mutation"  hx-swap-oob="outerMorph">`, `id="queue-update"`},
 		{"/worker/worker/feed?session=session", `<li id="queued-queued-1">`, `/queue/remove"`},
 		{"/worker/worker/controls?tab=session&session=session", "$1.37", ""},
+		{"/worker/worker/controls?tab=session&session=session", "Weekly limit", ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="Controls work"`, ""},
 		{"/worker/worker/controls?tab=session&session=session", `value="all" selected`, ""},
 		{"/worker/worker/controls?tab=model&session=session", `aria-checked="true">medium`, "xhigh"},
@@ -684,18 +685,32 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	modelTab := controlsPath + "?tab=model&session=session"
 	w = request(http.MethodGet, modelTab, true, "", nil)
-	checkModels(w, "anthropic/claude-opus-5-5", "anthropic/claude-haiku-4-5", "openai-codex/gpt-6-luna")
-	if !strings.Contains(w.Body.String(), `name="pinned_model" value="anthropic/claude-opus-5-5"`) {
+	checkModels(w, "claude-agent/opus", "claude-agent/haiku", "openai-codex/gpt-6-luna")
+	if !strings.Contains(w.Body.String(), `name="pinned_model" value="claude-agent/opus"`) {
 		t.Fatal("model forms must carry the pinned model to preserve the order")
 	}
-	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"model"}, "action": {"model"}, "value": {"openai-codex/gpt-6-luna"}, "pinned_model": {"anthropic/claude-opus-5-5"}})
+	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"model"}, "action": {"model"}, "value": {"openai-codex/gpt-6-luna"}, "pinned_model": {"claude-agent/opus"}})
 	if w.Header().Get("HX-Trigger") != "conversationRefresh" || !strings.Contains(w.Body.String(), `value="openai-codex/gpt-6-luna" role="radio" aria-checked="true"`) {
 		t.Fatalf("model change: %s", w.Body.String())
 	}
-	checkModels(w, "anthropic/claude-opus-5-5", "anthropic/claude-haiku-4-5", "openai-codex/gpt-6-luna")
-	checkModels(request(http.MethodGet, modelTab, true, "", nil), "openai-codex/gpt-6-luna", "anthropic/claude-haiku-4-5", "anthropic/claude-opus-5-5")
+	checkModels(w, "claude-agent/opus", "claude-agent/haiku", "openai-codex/gpt-6-luna")
+	checkModels(request(http.MethodGet, modelTab, true, "", nil), "openai-codex/gpt-6-luna", "claude-agent/haiku", "claude-agent/opus")
 	if raw := string(<-commands); !strings.Contains(raw, `"type":"set_model"`) || !strings.Contains(raw, `"model_spec":"openai-codex/gpt-6-luna"`) {
 		t.Fatalf("unexpected model command: %s", raw)
+	}
+	// The worker still reports cached Claude limits after switching providers.
+	for _, check := range []struct{ path, want string }{
+		{"/worker/worker", `<span class="chip-model">gpt-6-luna</span>`},
+		{"/worker/worker/feed?session=session", `id="usage-chips" class="usage-chips" data-open="session" aria-label="Provider usage limits" hx-swap-oob="outerMorph" hidden>`},
+		{controlsPath + "?tab=session&session=session", `$1.37`},
+	} {
+		t.Run("no Claude quota at "+check.path, func(t *testing.T) {
+			w := request(http.MethodGet, check.path, true, "", nil)
+			body := w.Body.String()
+			if w.Code != http.StatusOK || !strings.Contains(body, check.want) || strings.Contains(body, "5-hour limit") || strings.Contains(body, "Weekly limit") {
+				t.Errorf("GET %s: status %d, want %q and no Claude limits", check.path, w.Code, check.want)
+			}
+		})
 	}
 	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"new"}})
 	if w.Header().Get("HX-Redirect") != "/worker/worker" {
@@ -877,6 +892,8 @@ var testLimited = coord.Instance{
 	StateDetail: coord.StateDetail{Provider: "codex", ResetsAt: time.Unix(1000, 0)}, LastActivity: time.Unix(10, 0),
 }
 
+const reportedClaudeQuota = `{"five_hour":{"used_pct":72.4,"resets_at":"2099-01-01T10:00:00Z"},"seven_day":{"used_pct":31,"resets_at":"2099-01-01T10:00:00Z"}}`
+
 func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, modelJSON, queueJSON *atomic.Pointer[string]) {
 	t.Helper()
 	defer func() {
@@ -958,7 +975,8 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			}
 			switch cmd.Type {
 			case "get_snapshot":
-				reply.Result = json.RawMessage(`{"position":{"instance_id":"worker","epoch":"test","offset":4},"instance":{"instance_id":"worker","cwd":"/home/test/project","session_id":"session","pending_inputs":1},"state":{"session_id":"session","model":"anthropic/claude-opus-5-5","thinking_level":"medium","stats":{"model":"anthropic/claude-opus-5-5","thinking_level":"medium","context_used_pct":42,"context_window":200000,"total_tokens":84000,"claude_quota":{"five_hour":{"used_pct":72.4,"remaining_pct":27.6,"resets_at":"2099-01-01T10:00:00Z"}}},"is_streaming":true,"queue":` + *queueJSON.Load() + `},"history":{"before":"previous","entries":[{"entry_id":"photo","message":{"Role":"user","Content":[{"type":"text","text":"See this mockup"},{"type":"text","text":"<file name=\"mockup.png\">[image content]</file>"},{"type":"image","mimeType":"image/png"}]}},{"entry_id":"current","message":{"Role":"assistant","Content":[{"type":"text","text":"**Bold**\n\n<img src=x>\n\n` + "```" + `sh\necho \"hello\"\n` + "```" + `"}]}}]},"live":{"messages":[{"id":"reply","role":"assistant","text":"Partial reply","truncated":true}],"tools":[{"id":"live-read","name":"read","input":"{\"path\":\"notes.txt\"}","progress":"Reading lines"}]},"ui_requests":[{"id":"id","method":"confirm","title":"Approve changes"}]}`)
+				model := *modelJSON.Load()
+				reply.Result = json.RawMessage(`{"position":{"instance_id":"worker","epoch":"test","offset":4},"instance":{"instance_id":"worker","cwd":"/home/test/project","session_id":"session","pending_inputs":1},"state":{"session_id":"session","model":` + model + `,"thinking_level":"medium","stats":{"model":` + model + `,"thinking_level":"medium","context_used_pct":42,"context_window":200000,"total_tokens":84000,"claude_quota":` + reportedClaudeQuota + `},"is_streaming":true,"queue":` + *queueJSON.Load() + `},"history":{"before":"previous","entries":[{"entry_id":"photo","message":{"Role":"user","Content":[{"type":"text","text":"See this mockup"},{"type":"text","text":"<file name=\"mockup.png\">[image content]</file>"},{"type":"image","mimeType":"image/png"}]}},{"entry_id":"current","message":{"Role":"assistant","Content":[{"type":"text","text":"**Bold**\n\n<img src=x>\n\n` + "```" + `sh\necho \"hello\"\n` + "```" + `"}]}}]},"live":{"messages":[{"id":"reply","role":"assistant","text":"Partial reply","truncated":true}],"tools":[{"id":"live-read","name":"read","input":"{\"path\":\"notes.txt\"}","progress":"Reading lines"}]},"ui_requests":[{"id":"id","method":"confirm","title":"Approve changes"}]}`)
 			case "get_history":
 				reply.Result = json.RawMessage(`{"entries":[{"entry_id":"previous","message":{"Role":"user","Text":"Older prompt"}},{"entry_id":"call","message":{"Role":"assistant","Text":"Checking filesFinished checking","Content":[{"type":"text","text":"Checking files"},{"type":"toolCall","id":"one","name":"bash","arguments":{"command":"printf example"}},{"type":"text","text":"Finished checking"}]}},{"entry_id":"res","message":{"Role":"toolResult","ToolCallID":"one","Text":"command output"}}]}`)
 			case "get_entry_content":
@@ -1017,11 +1035,11 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			case "get_state":
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"session_id":"session","model":` + *modelJSON.Load() + `,"thinking_level":"medium","auto_retry":true,"steering_mode":"one-at-a-time","follow_up_mode":"all","session_name":"Controls work"}}`)
 			case "get_session_stats":
-				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"message_count":48,"total_tokens":84000,"context_window":200000,"context_used_pct":42,"auto_compaction":true,"usage":{"cost":{"input":1.0,"output":0.37}}}}`)
+				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"model":` + *modelJSON.Load() + `,"claude_quota":` + reportedClaudeQuota + `,"message_count":48,"total_tokens":84000,"context_window":200000,"context_used_pct":42,"auto_compaction":true,"usage":{"cost":{"input":1.0,"output":0.37}}}}`)
 			case "get_available_models":
-				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"models":[{"id":"claude-opus-5-5","provider":"anthropic","name":"Claude Opus 5.5","context_window":200000,"reasoning":true,"thinking_levels":["off","low","medium","high"]},{"id":"claude-haiku-4-5","provider":"anthropic"},{"id":"gpt-6-luna","provider":"openai-codex","context_window":400000,"thinking_levels":["off"]}]}}`)
+				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"models":[{"id":"opus","provider":"claude-agent","name":"Claude Opus 5.5","context_window":200000,"reasoning":true,"thinking_levels":["off","low","medium","high"]},{"id":"haiku","provider":"claude-agent"},{"id":"gpt-6-luna","provider":"openai-codex","context_window":400000,"thinking_levels":["off"]}]}}`)
 			case "get_scoped_models":
-				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"patterns":["anthropic/*"],"models":[{"model":"anthropic/claude-opus-5-5"},{"model":"anthropic/claude-haiku-4-5"}]}}`)
+				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"patterns":["claude-agent/*"],"models":[{"model":"claude-agent/opus"},{"model":"claude-agent/haiku"}]}}`)
 			case "list_sessions":
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"sessions":[{"id":"older","name":"Older work","last_modified":"2026-11-20T10:00:00Z","message_count":12},{"id":"session","name":"Controls work","last_modified":"2026-11-22T10:00:00Z","message_count":48,"pinned":true}]}}`)
 			case "get_mcp_servers":
@@ -1240,11 +1258,16 @@ func TestQuotaSkipsMissingWindows(t *testing.T) {
 	if err := json.Unmarshal([]byte(reply), &stats); err != nil {
 		t.Fatal(err)
 	}
-	got := controlsView{Stats: &stats}.Quota()
-	if len(got) != 1 || got[0].Label != "5-hour limit" || got[0].Used != 72.4 || got[0].Level != "mid" {
-		t.Fatalf("Quota() = %+v", got)
+	got := quotaForModel("claude-agent/opus", &stats, time.Now())
+	if got == nil || len(got.Windows) != 1 || got.Windows[0].Label != "5-hour limit" || got.Windows[0].Used != 72.4 || got.Windows[0].Level != "mid" {
+		t.Fatalf("quotaForModel() = %+v", got)
 	}
-	if got := (controlsView{Stats: &sdk.SessionStats{}}).Quota(); got != nil {
-		t.Fatalf("no reading: Quota() = %+v", got)
+	if got := quotaForModel("claude-agent/opus", &sdk.SessionStats{}, time.Now()); got != nil {
+		t.Fatalf("no reading: quotaForModel() = %+v", got)
+	}
+	for _, model := range []string{"anthropic/claude-opus-5-5", "openrouter/anthropic/claude-opus-5-5", "opus", ""} {
+		if got := quotaForModel(model, &stats, time.Now()); got != nil {
+			t.Errorf("quotaForModel(%q) = %+v, want nil", model, got)
+		}
 	}
 }

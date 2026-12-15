@@ -1095,7 +1095,7 @@ const builtinCommands = [
   { name: "mcp", description: "Manage MCP servers", run: () => openControls("tools") },
   { name: "plugins", description: "Enable or disable plugins", run: () => openControls("tools") },
   { name: "settings", description: "Open session controls", run: () => openControls("session") },
-  { name: "usage", description: "Show context, cost, and Claude limits", run: () => openControls("session") },
+  { name: "usage", description: "Show context, cost, and provider limits", run: () => openControls("session") },
 ];
 let extraCommands;
 let paletteMatches = [];

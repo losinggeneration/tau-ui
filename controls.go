@@ -161,17 +161,32 @@ type quotaWindow struct {
 	Used                        float64
 }
 
-// Quota lists the Claude limit windows from the worker's last reading.
-func (v controlsView) Quota() []quotaWindow {
-	if v.Stats == nil {
-		return nil
-	}
-	return quotaWindows(v.Stats.ClaudeQuota, time.Now())
+type providerQuota struct {
+	Label   string
+	Windows []quotaWindow
 }
 
-// quotaWindows lists the windows Tau reported. A missing window is unknown,
-// not unused, so it's left out.
-func quotaWindows(q sdk.ClaudeQuota, now time.Time) []quotaWindow {
+func (v controlsView) Quota() *providerQuota {
+	return quotaForModel(v.State.Model, v.Stats, time.Now())
+}
+
+// Tau keeps the last quota reading even after a switch to another provider.
+func quotaForModel(model string, stats *sdk.SessionStats, now time.Time) *providerQuota {
+	provider, id, _ := strings.Cut(model, "/")
+	if id == "" || stats == nil {
+		return nil
+	}
+	switch provider {
+	case ai.ProviderClaudeAgent:
+		if windows := claudeQuotaWindows(stats.ClaudeQuota, now); len(windows) > 0 {
+			return &providerQuota{Label: "Claude usage limits", Windows: windows}
+		}
+	}
+	return nil
+}
+
+// claudeQuotaWindows leaves out windows Tau hasn't reported.
+func claudeQuotaWindows(q sdk.ClaudeQuota, now time.Time) []quotaWindow {
 	var out []quotaWindow
 	for _, w := range []struct {
 		label, short string

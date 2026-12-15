@@ -618,10 +618,9 @@
 {{/* Plugins' status lines, as a terminal shows them under its prompt. */}}
 {{define "plugin-status"}}<p id="plugin-status" class="plugin-status" aria-label="Plugin status" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Statuses}}hidden{{end}}>{{range .Statuses}}<span>{{.}}</span>{{end}}</p>{{end}}
 
-{{/* Claude limits. A window Tau didn't report is left out, not shown as 0%. */}}
 {{define "usage-chips"}}
-<button type="button" id="usage-chips" class="usage-chips" data-open="session" aria-label="Claude usage limits{{range .Quota}}, {{.Label}} {{printf "%.0f" .Used}}% used{{end}}" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Quota}}hidden{{end}}>
-  {{range .Quota}}<span class="usage-chip" title="{{.Label}}: {{printf "%.0f" .Used}}% used. {{.Resets}}."><span class="usage-label">{{.Short}}</span><span class="context-meter" data-level="{{.Level}}" aria-hidden="true"><span data-used="{{printf "%.0f" .Used}}"></span></span><span class="usage-pct">{{printf "%.0f" .Used}}%</span></span>{{end}}
+<button type="button" id="usage-chips" class="usage-chips" data-open="session" aria-label="{{with .Quota}}{{.Label}}{{range .Windows}}, {{.Label}} {{printf "%.0f" .Used}}% used{{end}}{{else}}Provider usage limits{{end}}" {{if .OOB}}hx-swap-oob="outerMorph"{{end}} {{if not .Quota}}hidden{{end}}>
+  {{with .Quota}}{{range .Windows}}<span class="usage-chip" title="{{.Label}}: {{printf "%.0f" .Used}}% used. {{.Resets}}."><span class="usage-label">{{.Short}}</span><span class="context-meter" data-level="{{.Level}}" aria-hidden="true"><span data-used="{{printf "%.0f" .Used}}"></span></span><span class="usage-pct">{{printf "%.0f" .Used}}%</span></span>{{end}}{{end}}
 </button>
 {{end}}
 
@@ -656,8 +655,8 @@
 </div>
 {{end}}
 {{with .Quota}}
-<div class="stat-grid quota">
-  {{range .}}<div><span class="stat-label">{{.Label}}</span><span class="stat-value">{{printf "%.0f" .Used}}% used</span>
+<div class="stat-grid quota" role="group" aria-label="{{.Label}}">
+  {{range .Windows}}<div><span class="stat-label">{{.Label}}</span><span class="stat-value">{{printf "%.0f" .Used}}% used</span>
     <span class="context-meter wide" data-level="{{.Level}}" aria-hidden="true"><span data-used="{{printf "%.0f" .Used}}"></span></span>
     <span class="stat-label">{{.Resets}}</span></div>{{end}}
 </div>
