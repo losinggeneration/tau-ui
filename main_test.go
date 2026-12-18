@@ -474,7 +474,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	fragment := request(http.MethodGet, "/worker/worker/history?session=session&before=previous", true, "", nil).Body.String()
 	previous := -1
-	for _, want := range []string{`data-copy-message="Older prompt"`, "Checking files", "printf example", "command output", `data-copy-message="Finished checking"`} {
+	for _, want := range []string{`data-copy-message="Earlier prompt"`, `data-copy-message="Older prompt"`, "Checking files", "printf example", "command output", `data-copy-message="Finished checking"`} {
 		index := strings.Index(fragment, want)
 		if index <= previous {
 			t.Fatalf("transcript missing or out of order at %q: %s", want, fragment)
@@ -491,6 +491,17 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	if strings.Contains(fragment, `<p>Checking files</p>`) && strings.Index(fragment, `<p>Checking files</p>`) < strings.Index(fragment, `data-entry="tool:one"`) {
 		t.Error("narration used in a header should not also render as a separate chat message")
+	}
+	if !strings.Contains(fragment, `before=earlier"`) || strings.Contains(fragment, "First prompt") || strings.Contains(fragment, "data-result-only") {
+		t.Errorf("expected four pages with a merged tool result and a link to the next page: %s", fragment)
+	}
+	first := request(http.MethodGet, "/worker/worker/history?session=session&before=earlier", true, "", nil).Body.String()
+	if !strings.Contains(first, `data-copy-message="First prompt"`) || strings.Contains(first, "Load older messages") {
+		t.Errorf("expected paging to stop at the first message: %s", first)
+	}
+	partial := request(http.MethodGet, "/worker/worker/history?session=session&before=partial", true, "", nil).Body.String()
+	if !strings.Contains(partial, `data-copy-message="Recovered prompt"`) || !strings.Contains(partial, `before=gone"`) || !strings.Contains(partial, "history changed") {
+		t.Errorf("expected a partial batch with a retry at the failed cursor: %s", partial)
 	}
 	editPath := "/worker/worker/queue/edit"
 	edit := url.Values{"session": {"session"}, "id": {"queued-1"}, "text": {"Revised follow-up"}}
@@ -978,7 +989,28 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				model := *modelJSON.Load()
 				reply.Result = json.RawMessage(`{"position":{"instance_id":"worker","epoch":"test","offset":4},"instance":{"instance_id":"worker","cwd":"/home/test/project","session_id":"session","pending_inputs":1},"state":{"session_id":"session","model":` + model + `,"thinking_level":"medium","stats":{"model":` + model + `,"thinking_level":"medium","context_used_pct":42,"context_window":200000,"total_tokens":84000,"claude_quota":` + reportedClaudeQuota + `},"is_streaming":true,"queue":` + *queueJSON.Load() + `},"history":{"before":"previous","entries":[{"entry_id":"photo","message":{"Role":"user","Content":[{"type":"text","text":"See this mockup"},{"type":"text","text":"<file name=\"mockup.png\">[image content]</file>"},{"type":"image","mimeType":"image/png"}]}},{"entry_id":"current","message":{"Role":"assistant","Content":[{"type":"text","text":"**Bold**\n\n<img src=x>\n\n` + "```" + `sh\necho \"hello\"\n` + "```" + `"}]}}]},"live":{"messages":[{"id":"reply","role":"assistant","text":"Partial reply","truncated":true}],"tools":[{"id":"live-read","name":"read","input":"{\"path\":\"notes.txt\"}","progress":"Reading lines"}]},"ui_requests":[{"id":"id","method":"confirm","title":"Approve changes"}]}`)
 			case "get_history":
-				reply.Result = json.RawMessage(`{"entries":[{"entry_id":"previous","message":{"Role":"user","Text":"Older prompt"}},{"entry_id":"call","message":{"Role":"assistant","Text":"Checking filesFinished checking","Content":[{"type":"text","text":"Checking files"},{"type":"toolCall","id":"one","name":"bash","arguments":{"command":"printf example"}},{"type":"text","text":"Finished checking"}]}},{"entry_id":"res","message":{"Role":"toolResult","ToolCallID":"one","Text":"command output"}}]}`)
+				if string(cmd.Args["session_id"]) != `"session"` || string(cmd.Args["preview"]) != "true" {
+					t.Errorf("expected history preview for active session: %s", f.Command)
+				}
+				switch string(cmd.Args["before"]) {
+				case `"previous"`:
+					reply.Result = json.RawMessage(`{"before":"res","entries":[{"entry_id":"res","message":{"Role":"toolResult","ToolCallID":"one","Text":"command output"}}]}`)
+				case `"res"`:
+					reply.Result = json.RawMessage(`{"before":"call","entries":[{"entry_id":"call","message":{"Role":"assistant","Content":[{"type":"text","text":"Checking files"},{"type":"toolCall","id":"one","name":"bash","arguments":{"command":"printf example"}},{"type":"text","text":"Finished checking"}]}}]}`)
+				case `"call"`:
+					reply.Result = json.RawMessage(`{"before":"older","entries":[{"entry_id":"older","message":{"Role":"user","Text":"Older prompt"}}]}`)
+				case `"older"`:
+					reply.Result = json.RawMessage(`{"before":"earlier","entries":[{"entry_id":"earlier","message":{"Role":"user","Text":"Earlier prompt"}}]}`)
+				case `"earlier"`:
+					reply.Result = json.RawMessage(`{"entries":[{"entry_id":"first","message":{"Role":"user","Text":"First prompt"}}]}`)
+				case `"partial"`:
+					reply.Result = json.RawMessage(`{"before":"gone","entries":[{"entry_id":"gone","message":{"Role":"user","Text":"Recovered prompt"}}]}`)
+				case `"gone"`:
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"resync_required","message":"history changed"}}`)
+				default:
+					t.Errorf("unexpected history cursor: %s", f.Command)
+					return
+				}
 			case "get_entry_content":
 				var data []byte
 				switch {

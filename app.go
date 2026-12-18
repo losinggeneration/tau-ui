@@ -479,29 +479,39 @@ func (a app) feed(w http.ResponseWriter, r *http.Request) {
 	render(w, "feed", v)
 }
 
+const historyPagesPerLoad = 4
+
 type historyView struct {
-	ID, Session, Before, Cursor, Error string
-	Messages                           []message
+	ID, Session, Before, Error string
+	Messages                   []message
 }
 
 func (a app) history(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := historyView{ID: r.PathValue("id"), Session: q.Get("session"), Cursor: q.Get("before")}
-	if v.Cursor == "" || v.Session == "" {
+	v := historyView{ID: r.PathValue("id"), Session: q.Get("session"), Before: q.Get("before")}
+	if v.Before == "" || v.Session == "" {
 		http.Error(w, "Missing history position", http.StatusBadRequest)
 		return
 	}
+	var entries []client.HistoryEntry
 	err := a.rpc(r, 5*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
-		page, err := c.HistoryPreview(ctx, v.ID, v.Session, v.Cursor)
-		if err != nil {
-			return err
+		for range historyPagesPerLoad {
+			page, err := c.HistoryPreview(ctx, v.ID, v.Session, v.Before)
+			if err != nil {
+				return err
+			}
+			entries = append(page.Entries, entries...)
+			v.Before = page.Before
+			if v.Before == "" {
+				break
+			}
 		}
-		v.Messages, v.Before = (contentSource{v.ID, v.Session}).transcript(page.Entries, liveActivity{}), page.Before
 		return nil
 	})
 	if err != nil {
-		v.Error, v.Before = err.Error(), v.Cursor
+		v.Error = err.Error()
 	}
+	v.Messages = (contentSource{v.ID, v.Session}).transcript(entries, liveActivity{})
 	render(w, "history", v)
 }
 
