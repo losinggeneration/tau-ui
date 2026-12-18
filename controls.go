@@ -108,6 +108,15 @@ type pickEntry struct {
 	Text    string `json:"text"`
 }
 
+func (e pickEntry) DisplayRole() string {
+	// ponytail: Tau flattens previews, so only leading tool calls are recognized.
+	// Narration stays a Tau message until the RPC exposes content blocks.
+	if e.Role == "assistant" && strings.HasPrefix(e.Text, "tool: ") {
+		return "tool"
+	}
+	return e.Role
+}
+
 // pickMoreView is a button that loads the picker page before Before.
 type pickMoreView struct {
 	View          controlsView
@@ -137,9 +146,13 @@ type controlsView struct {
 	// Fork or forget picker.
 	Pick    string
 	Entries []pickEntry
-	// Before pages the picker back from this entry; More offers the next page.
-	Before string
-	More   bool
+	// Before is the requested cursor; Next is the cursor for the next older page.
+	Before, Next string
+}
+
+// PickContentURL addresses the saved entry behind a picker preview.
+func (v controlsView) PickContentURL(entry string) string {
+	return (contentSource{v.ID, v.Session}).link(entry, "", "", nil)
 }
 
 func (v controlsView) ContextText() string {
@@ -419,7 +432,13 @@ func (a app) controlsPick(w http.ResponseWriter, r *http.Request) {
 		if unsupported(err) {
 			return errors.New("This Tau worker can't list fork points yet. Update Tau and restart the instance.")
 		}
-		v.Entries, v.More = out.Entries, out.More
+		v.Entries = out.Entries
+		if out.More && len(out.Entries) > 0 {
+			v.Next = out.Entries[0].EntryID
+		}
+		if v.Pick == "forget" {
+			slices.Reverse(v.Entries)
+		}
 		return err
 	})
 	if err != nil {
@@ -719,7 +738,7 @@ var controlFuncs = map[string]any{
 	"pickConfirm": func(kind string) string {
 		return map[string]string{
 			"fork":   "Start a new session that branches at this message?",
-			"forget": "Remove this message and everything after it from the session? This can't be undone.",
+			"forget": "Remove this message and all newer messages from the session? This can't be undone.",
 		}[kind]
 	},
 }

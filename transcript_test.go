@@ -70,7 +70,7 @@ func TestTextAttachmentPreviewAndExpansion(t *testing.T) {
 			t.Errorf("preview missing %q", want)
 		}
 	}
-	expanded, err := src.expand(full, entryRequest{Entry: "attached"}, "", 0)
+	expanded, err := src.expand(full, client.EntryContentRequest{EntryID: "attached"}, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

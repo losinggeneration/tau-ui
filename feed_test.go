@@ -41,7 +41,7 @@ func TestFeedShowsToolFailureDetails(t *testing.T) {
 			if tc.truncated && !strings.Contains(body, "Show full content") {
 				t.Error("truncated result missing its full content button")
 			}
-			full, err := src.expand(result, entryRequest{Entry: "result"}, "output", 0)
+			full, err := src.expand(result, client.EntryContentRequest{EntryID: "result"}, "output", 0)
 			if err != nil || !full.IsOutput || full.Output != tc.output {
 				t.Errorf("expanded tool output = %q, %v; want %q", full.Output, err, tc.output)
 			}

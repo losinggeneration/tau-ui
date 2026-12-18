@@ -598,10 +598,16 @@
 {{end}}
 
 {{define "content-expanded"}}<div data-expanded>
-{{template "message-content" .Message}}
+{{if .Blocks}}
+  {{range .Blocks}}
+    {{if and (eq .Type "text") .Text}}<div class="message-text rendered-markdown" hx-ignore>{{markdown .Text}}</div>
+    {{else if eq .Type "toolCall"}}<p class="eyebrow">{{.Name}}</p><pre><code>{{printf "%s" .Arguments}}</code></pre>{{end}}
+  {{end}}
+{{else}}{{template "message-content" .Message}}{{end}}
 {{if .Run}}{{template "execution-input" .Run}}{{end}}
 {{if .IsOutput}}<p class="eyebrow">Output</p><pre><code>{{.Output}}</code></pre>{{end}}
 {{if .Limited}}<p class="hint">This is the content Tau still has available.</p>{{end}}
+{{if not (or .Blocks .Message.Text .Message.Attachments .Run .IsOutput .Limited)}}<p class="hint">No message content available.</p>{{end}}
 </div>{{end}}
 
 {{define "history"}}
@@ -824,10 +830,10 @@
 {{end}}
 
 {{define "controls-pick"}}
-<div data-panel="session">
+<div data-panel="session" data-picker="{{.Pick}}">
 <button type="button" class="quiet back-link" hx-get="/worker/{{.ID}}/controls?tab=session&amp;session={{.Session}}{{if .Project}}&amp;project={{.Project}}{{end}}">‹ Back</button>
 <h3 class="group-title">{{if eq .Pick "fork"}}Fork from a message{{else}}Forget from a message{{end}}</h3>
-<p class="hint">{{if eq .Pick "fork"}}Start a new session that branches at the message you choose.{{else}}Remove the message you choose and everything after it from this session.{{end}}</p>
+<p class="hint">{{if eq .Pick "fork"}}Start a new session that branches at the message you choose.{{else}}Remove the message you choose and all newer messages from this session.{{end}}</p>
 <ul class="card-list">
   {{if .Entries}}{{template "pick-rows" .}}{{else}}<p class="hint">There are no messages to choose from.</p>{{end}}
 </ul>
@@ -836,13 +842,23 @@
 
 {{define "pick-more"}}<button type="button" class="quiet" hx-get="/worker/{{.View.ID}}/controls/pick?kind={{.View.Pick}}&amp;session={{.View.Session}}&amp;before={{.Before}}{{if .View.Project}}&amp;project={{.View.Project}}{{end}}" hx-target="closest li" hx-swap="outerHTML">{{.Label}}</button>{{end}}
 
+{{define "pick-next"}}{{if .Next}}<li class="pick-more">{{template "pick-more" (pickMore . .Next "Load earlier messages")}}</li>{{end}}{{end}}
+
 {{define "pick-rows"}}
 {{if and .Before .Error}}<li class="pick-more"><p class="notice error" role="status">{{.Error}}</p>{{template "pick-more" (pickMore . .Before "Try again")}}</li>
-{{else if and .More .Entries}}<li class="pick-more">{{template "pick-more" (pickMore . (index .Entries 0).EntryID "Load earlier messages")}}</li>{{end}}
+{{else}}
+{{if eq .Pick "fork"}}{{template "pick-next" .}}{{end}}
 {{range .Entries}}
-<li class="card-row pick-row">
-  <span><span class="row-title">{{if eq .Role "user"}}You{{else if eq .Role "assistant"}}Tau{{else}}Summary{{end}}</span><span class="row-hint pick-text">{{.Text}}</span></span>
+{{$role := .DisplayRole}}
+<li class="card-row pick-row" data-role="{{$role}}">
+  <details class="pick-preview" hx-get="{{$.PickContentURL .EntryID}}" hx-trigger="toggle self" hx-target="find .pick-content" hx-status:422="target:'find .full-notice'" hx-swap="innerHTML">
+    <summary><span class="row-title">{{if eq $role "user"}}You{{else if eq $role "assistant"}}Tau{{else if eq $role "tool"}}Tool call{{else}}Summary{{end}}</span><span class="row-hint pick-text">{{.Text}}</span></summary>
+    <div class="pick-content"><p class="hint htmx-indicator" role="status">Loading message…</p></div>
+    <p class="full-notice notice error" role="status"></p>
+  </details>
   {{template "control-button" (controlButton $ $.Pick .EntryID (pickLabel $.Pick) (pickConfirm $.Pick))}}
 </li>
+{{end}}
+{{if eq .Pick "forget"}}{{template "pick-next" .}}{{end}}
 {{end}}
 {{end}}

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -668,6 +669,40 @@ func TestHTTPToCoordinator(t *testing.T) {
 			t.Fatalf("GET %s: %d, want %q without %q: %.2000s", check.path, w.Code, check.want, check.absent, body)
 		}
 	}
+	for _, page := range []struct {
+		name, query string
+		rows        []string
+	}{
+		{"latest", "kind=forget", []string{`data-role="assistant"`, `>Tau</span>`, `value="e3"`, `data-role="tool"`, `>Tool call</span>`, `value="e2"`, `data-role="user"`, `>You</span>`, `value="e1"`, `before=e1"`}},
+		{"earlier", "kind=forget&before=e1", []string{`value="e0"`, `value="e-1"`}},
+		{"fork", "kind=fork", []string{`before=e1"`, `value="e1"`, `value="e2"`, `value="e3"`}},
+	} {
+		t.Run("picker/"+page.name, func(t *testing.T) {
+			w := request(http.MethodGet, "/worker/worker/controls/pick?session=session&"+page.query, true, "", nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("picker status: %d", w.Code)
+			}
+			body := w.Body.String()
+			for _, row := range page.rows {
+				_, rest, ok := strings.Cut(body, row)
+				if !ok {
+					t.Fatalf("missing or out of order: %q in %s", row, w.Body.String())
+				}
+				body = rest
+			}
+		})
+	}
+	t.Run("expand picker entry", func(t *testing.T) {
+		w := request(http.MethodGet, "/worker/worker/controls/pick?kind=forget&session=session", true, "", nil)
+		_, rest, ok := strings.Cut(w.Body.String(), `hx-get="/worker/worker/content?entry=e2&amp;session=session"`)
+		if !ok || !strings.HasPrefix(rest, ` hx-trigger="toggle self"`) || strings.Contains(w.Body.String(), "Complete input") {
+			t.Fatalf("expected a lazy disclosure for the tool preview: %s", w.Body.String())
+		}
+		w = request(http.MethodGet, "/worker/worker/content?entry=e2&session=session", true, "", nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<strong>Checking files</strong>`) || !strings.Contains(w.Body.String(), "Complete input") || strings.Contains(w.Body.String(), "<script>") {
+			t.Fatalf("expanded entry: %d %s", w.Code, w.Body.String())
+		}
+	})
 	// Only the cursor's line goes to Tau, and cursors count UTF-16 units: "é" is
 	// one unit but two bytes, and "😀" is two units but four bytes.
 	w = request(http.MethodPost, "/worker/worker/complete", true, "http://example.com", url.Values{"text": {"first\né😀 @ma\nlast"}, "cursor": {"13"}})
@@ -1013,15 +1048,29 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				}
 			case "get_entry_content":
 				var data []byte
+				revision, more := "", false
 				switch {
 				case string(cmd.Args["image_index"]) == "0" && string(cmd.Args["entry_id"]) == `"photo"`:
 					data = []byte(base64.StdEncoding.EncodeToString(testPNG))
 				case string(cmd.Args["live_kind"]) == `"message"` && string(cmd.Args["entry_id"]) == `"reply"`:
 					data = []byte(`{"id":"reply","text":"**Start of reply.** Partial reply"}`)
+				case string(cmd.Args["entry_id"]) == `"e2"`:
+					if string(cmd.Args["session_id"]) != `"session"` {
+						t.Errorf("picker expansion missing session: %s", f.Command)
+					}
+					const start = `{"Role":"assistant","Content":[{"type":"text","text":"**Checking files**"},`
+					revision = "picker-content"
+					if offset := string(cmd.Args["offset"]); offset == "" || offset == "0" {
+						data, more = []byte(start), true
+					} else if offset == strconv.Itoa(len(start)) && string(cmd.Args["revision"]) == `"picker-content"` {
+						data = []byte(`{"type":"toolCall","name":"read","arguments":{"path":"Complete input <script>"}}]}`)
+					} else {
+						t.Errorf("invalid picker content continuation: %s", f.Command)
+					}
 				default:
 					t.Errorf("unexpected content request: %s", f.Command)
 				}
-				result, err := json.Marshal(map[string]any{"type": "response", "ok": true, "result": map[string]any{"data": data, "more": false}})
+				result, err := json.Marshal(map[string]any{"type": "response", "ok": true, "result": map[string]any{"data": data, "more": more, "revision": revision}})
 				if err != nil {
 					t.Error(err)
 					return
@@ -1079,12 +1128,12 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			case "get_plugins":
 				reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"unknown_command","message":"unknown command: get_plugins"}}`)
 			case "get_fork_entries", "get_forget_entries":
-				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e1","role":"user","text":"First question"}],"more":true}}`)
+				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e1","role":"user","text":"First question"},{"entry_id":"e2","role":"assistant","text":"tool: read {\"path\":\"notes.txt\"}"},{"entry_id":"e3","role":"assistant","text":"Latest answer"}],"more":true}}`)
 				if string(cmd.Args["before"]) == `"gone"` {
 					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"invalid_args","message":"entry \"gone\" is not in this session"}}`)
 				}
 				if string(cmd.Args["before"]) == `"e1"` {
-					reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e0","role":"assistant","text":"Older answer"}],"more":false}}`)
+					reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"entries":[{"entry_id":"e-1","role":"user","text":"Older question"},{"entry_id":"e0","role":"assistant","text":"Older answer"}],"more":false}}`)
 				}
 			case "get_commands":
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"commands":[{"name":"help","source":"builtin"},{"name":"skill:review","description":"Review code","source":"skill"}]}}`)

@@ -12,36 +12,23 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/losinggeneration/tau/ai"
 	"github.com/losinggeneration/tau/rpc/client"
 	"github.com/losinggeneration/tau/sdk"
 )
 
-type entryRequest struct {
-	Session string `json:"session_id"`
-	Entry   string `json:"entry_id"`
-	Live    string `json:"live_kind,omitempty"`
-	Image   *int   `json:"image_index,omitempty"`
-	Offset  int    `json:"offset"`
-}
-
-func readEntry(ctx context.Context, c *client.CoordinatedClient, worker string, args entryRequest) ([]byte, error) {
+func readEntry(ctx context.Context, c *client.CoordinatedClient, worker string, args client.EntryContentRequest) ([]byte, error) {
 	var out []byte
 	for {
-		args.Offset = len(out)
-		reply, err := workerCommand(ctx, c, worker, "get_entry_content", args)
+		chunk, err := c.EntryContent(ctx, worker, args)
 		if err != nil {
 			return nil, err
 		}
-		encoded, dataOK := reply.Result["data"].(string)
-		more, moreOK := reply.Result["more"].(bool)
-		chunk, err := base64.StdEncoding.DecodeString(encoded)
-		if err != nil || !dataOK || !moreOK || (more && len(chunk) == 0) {
-			return nil, errors.New("Tau returned an invalid content chunk.")
-		}
-		out = append(out, chunk...)
-		if !more {
+		out = append(out, chunk.Data...)
+		if !chunk.More {
 			return out, nil
 		}
+		args.Offset, args.Revision = int64(len(out)), chunk.Revision
 	}
 }
 
@@ -55,6 +42,7 @@ func rasterMIME(mime string) bool {
 
 type expandedContent struct {
 	Message           message
+	Blocks            []ai.ContentBlock
 	Run               *execution
 	Output            string
 	IsOutput, Limited bool
@@ -63,7 +51,7 @@ type expandedContent struct {
 func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	part := q.Get("part")
-	args := entryRequest{Session: q.Get("session"), Entry: q.Get("entry"), Live: q.Get("live")}
+	args := client.EntryContentRequest{SessionID: q.Get("session"), EntryID: q.Get("entry"), LiveKind: q.Get("live")}
 	var index int
 	if q.Has("index") {
 		var err error
@@ -73,12 +61,12 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if args.Session == "" || args.Entry == "" || len(args.Session) > 256 || len(args.Entry) > 256 {
+	if args.SessionID == "" || args.EntryID == "" || len(args.SessionID) > 256 || len(args.EntryID) > 256 {
 		http.Error(w, "Missing message or session", http.StatusBadRequest)
 		return
 	}
 	if part == "image" {
-		args.Image = &index
+		args.ImageIndex = &index
 	}
 	var data []byte
 	worker := r.PathValue("id")
@@ -106,7 +94,7 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 	}
 	var content expandedContent
 	if err == nil {
-		content, err = (contentSource{worker, args.Session}).expand(data, args, part, index)
+		content, err = (contentSource{worker, args.SessionID}).expand(data, args, part, index)
 	}
 	if err != nil {
 		// The page shows this beside the button, so the preview stays for a retry.
@@ -128,15 +116,15 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 	render(w, "content-expanded", content)
 }
 
-func (src contentSource) expand(data []byte, args entryRequest, part string, index int) (expandedContent, error) {
+func (src contentSource) expand(data []byte, args client.EntryContentRequest, part string, index int) (expandedContent, error) {
 	var view expandedContent
-	if args.Live != "" {
+	if args.LiveKind != "" {
 		var item liveItem
 		if err := json.Unmarshal(data, &item); err != nil {
 			return view, fmt.Errorf("decode live message: %w", err)
 		}
 		view.Limited = item.Truncated
-		switch args.Live {
+		switch args.LiveKind {
 		case "message":
 			view.Message.Text = item.Text
 		case "tool":
@@ -175,9 +163,15 @@ func (src contentSource) expand(data []byte, args entryRequest, part string, ind
 		}
 	default:
 		if msg.Role == "user" {
-			view.Message = src.userMessage(args.Entry, msg, false)
+			view.Message = src.userMessage(args.EntryID, msg, false)
 		} else {
 			view.Message.Text = messageText(msg)
+			for _, block := range msg.Content {
+				if block.Type == ai.ContentBlockToolCall {
+					view.Blocks = msg.Content
+					break
+				}
+			}
 		}
 	}
 	return view, nil

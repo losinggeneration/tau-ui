@@ -86,6 +86,21 @@ test("a control Tau refused goes back to what Tau has once the panel morphs", ()
   assert.equal(option.selected, false);
 });
 
+test("Forget starts at the top without jumping back when loading older messages", () => {
+  const h = composerHarness("");
+  h.body.querySelector = selector => selector.includes('[data-picker="forget"]') ? {} : null;
+  const swap = (target, mode) => {
+    for (const handler of h.handlers["htmx:after:swap"]) handler({ detail: { ctx: { target, swap: mode } } });
+  };
+  h.body.scrollTop = 160;
+  swap(h.body, "innerMorph");
+  assert.equal(h.body.scrollTop, 0);
+
+  h.body.scrollTop = 480;
+  swap({}, "outerHTML");
+  assert.equal(h.body.scrollTop, 480);
+});
+
 test("a redirected command leaves a marker, and the fresh page focuses the message box", () => {
   const store = new Map();
   // /new answers with an HX-Redirect, so the whole page is replaced and focus drops.

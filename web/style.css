@@ -1163,8 +1163,10 @@ article.message,
   color: var(--text-faint);
 }
 
+.message[data-role="user"] .message-label,
+.pick-row[data-role="user"] .row-title { color: var(--user); }
+
 .message[data-role="user"] .message-label {
-  color: var(--user);
   flex-direction: row-reverse;
   text-align: right;
 }
@@ -1183,9 +1185,8 @@ article.message,
   .message:not(:hover):not(:focus-within) .copy-message { opacity: 0; }
 }
 
-.message[data-role="assistant"] .message-label {
-  color: var(--assistant);
-}
+.message[data-role="assistant"] .message-label,
+.pick-row[data-role="assistant"] .row-title { color: var(--assistant); }
 
 .message-text {
   color: var(--text);
@@ -2783,11 +2784,34 @@ input.switch[type="checkbox"]:checked::after { transform: translateX(1.2rem); ba
 .option-list > input[type="hidden"] { display: none; }
 .option { font: inherit; }
 
+.pick-preview { flex: 1; min-inline-size: 0; }
+.pick-preview summary { cursor: pointer; }
+.pick-preview summary .row-title { display: inline; }
+.pick-preview .full-notice:not(:empty),
+.pick-preview [data-expanded] { margin-block-start: 0.5rem; }
+.pick-preview [data-expanded] { overflow: auto; overflow-wrap: anywhere; }
+.pick-row:has(.pick-preview[open]) { align-items: flex-start; }
+.pick-preview[open]:has([data-expanded]) .pick-text { display: none; }
+
+.pick-row button {
+  flex: none;
+  max-inline-size: 45%;
+  padding-inline: 0.6rem;
+  white-space: normal;
+}
+
+.pick-row[data-role="user"] { background: var(--user-soft); }
+.pick-row[data-role="assistant"] { border-inline-start: 3px solid var(--assistant); }
+.pick-row[data-role="tool"] { background: var(--surface-2); }
+.pick-row[data-role="tool"] .row-title { color: var(--accent); }
+.pick-row[data-role="tool"] .pick-text { font-family: var(--font-mono); }
+
 .pick-text {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .pick-more { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; padding: 0.4rem 0; }

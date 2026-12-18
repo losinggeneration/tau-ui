@@ -547,6 +547,8 @@ function requestError(event) {
   } else if (source?.id === "changes") {
     // The extension retries a stream that drops, but not one that never opened.
     setTimeout(connectChanges, 5000);
+  } else if (source?.matches(".pick-preview")) {
+    source.querySelector(".full-notice").textContent = "Could not load the full message. Close and reopen to try again.";
   } else if (source?.matches(".show-full")) {
     source.closest("[data-full]").querySelector(".full-notice").textContent = "Could not load the full content. Try again.";
   } else if (source?.id === "queue-edit-form") {
@@ -942,6 +944,13 @@ function directAction(action, value = "", busy = "") {
   }).then(restore, restore);
 }
 
+document.addEventListener("htmx:before:request", event => {
+  const { sourceElement: source, target } = event.detail.ctx;
+  if (!source?.matches?.(".pick-preview")) return;
+  if (!source.open || target.querySelector("[data-expanded]")) event.preventDefault();
+  else source.querySelector(".full-notice").textContent = "";
+});
+
 function applyModelFilter() {
   const list = controlsBody?.querySelector("#model-list");
   if (!list) return;
@@ -1067,8 +1076,8 @@ document.addEventListener("htmx:after:swap", event => {
     for (const box of controlsBody.querySelectorAll("input[type=checkbox]")) box.checked = box.defaultChecked;
     for (const option of controlsBody.querySelectorAll("option")) option.selected = option.defaultSelected;
     applyModelFilter();
-    // Actions sit below the fold, and their result shows at the top.
-    if (controlsBody.querySelector(":scope > .notice")) controlsBody.scrollTop = 0;
+    // Show action notices and the newest Forget entries without scrolling.
+    if (controlsBody.querySelector(':scope > .notice, :scope > [data-picker="forget"]')) controlsBody.scrollTop = 0;
   }
 });
 
