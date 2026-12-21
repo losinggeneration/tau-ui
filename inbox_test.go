@@ -28,6 +28,7 @@ func TestInstanceGroups(t *testing.T) {
 		{name: "needs input", group: "input", label: "needs input", item: coord.Instance{State: coord.StateNeedsInput}},
 		{name: "pending dialogs", group: "input", label: "needs input (2)", item: coord.Instance{State: coord.StateWorking, PendingInputs: 2}},
 		{name: "working", group: "working", label: "working", item: coord.Instance{State: coord.StateWorking}},
+		{name: "plugin owes a turn", group: "working", label: "working: 2 subagents", item: coord.Instance{State: coord.StateWorking, StateDetail: coord.StateDetail{Message: "2 subagents"}}},
 		{name: "retrying", group: "working", label: "retrying (2/5)", item: coord.Instance{State: coord.StateRetrying, StateDetail: coord.StateDetail{Attempt: 2, MaxAttempts: 5}}},
 		{name: "paused", group: "waiting", label: "paused: codex", item: coord.Instance{State: coord.StatePaused, StateDetail: coord.StateDetail{Target: "codex"}}},
 		{name: "disconnected", group: "disconnected", label: "disconnected", item: coord.Instance{State: coord.StateError, LinkState: coord.LinkDisconnected}},
