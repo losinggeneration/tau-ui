@@ -202,6 +202,64 @@ func TestProjectDirSearchOptions(t *testing.T) {
 	}
 }
 
+func TestProjectDirSymlinkLimit(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "home")
+	shared := filepath.Join(base, "shared")
+	for _, dir := range []string{root, filepath.Join(shared, "downloads", "leaf"), filepath.Join(shared, "other", "nested")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(dir, name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(shared, "absolute", filepath.Join(shared, "other", "nested"))
+	link(shared, "fourth", "absolute/../../downloads")
+	link(root, "third", "../shared/fourth")
+	link(root, "second", "third")
+	link(root, "Downloads", "second")
+	link(root, "too-many", "Downloads")
+	link(shared, "downloads/extra", "../other")
+	link(root, "broken", "missing")
+	link(root, "loop", "loop")
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link(root, "file-link", "file")
+
+	a := app{projectRoot: root}
+	for _, tc := range []struct {
+		name, dir, query string
+		want             []string
+	}{
+		{"browse skips unusable links", ".", "", []string{"Downloads", "second", "third"}},
+		{"search counts links in targets", ".", "leaf", []string{"Downloads/leaf", "second/leaf", "third/leaf"}},
+		{"search counts links along the branch", ".", "extra", []string{"second/extra", "third/extra"}},
+		{"search from a shortcut keeps its hop count", "Downloads", "extra", nil},
+		{"browse from a shortcut keeps its hop count", "Downloads", "", []string{"leaf"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := a.readProjectDirs(t.Context(), tc.dir, tc.query, projectDirOptions{})
+			var got []string
+			for _, dir := range v.Dirs {
+				got = append(got, dir.Name)
+			}
+			if err != nil || v.Limited || v.Incomplete || !slices.Equal(got, tc.want) {
+				t.Errorf("got %v, limited=%v, incomplete=%v, err=%v; want %v", got, v.Limited, v.Incomplete, err, tc.want)
+			}
+		})
+	}
+	for _, dir := range []string{"too-many", "Downloads/extra"} {
+		if _, err := a.readProjectDirs(t.Context(), dir, "", projectDirOptions{}); err == nil {
+			t.Errorf("browsed %q through six symlink hops", dir)
+		}
+	}
+}
+
 func TestHTTPToCoordinator(t *testing.T) {
 	dir, err := os.MkdirTemp("", "tau-ui-test-")
 	if err != nil {
@@ -314,6 +372,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/project-dirs?dir=" + url.QueryEscape(projectName) + "&q=Deeper", `hx-get="/project-dirs?dir=` + url.QueryEscape(projectName+"/nested/Deeper") + `"`},
 		{"/project-dirs?dir=" + url.QueryEscape(projectName) + "&q=private", "No matching folders."},
 		{"/project-dirs?q=not-a-folder", "No matching folders."},
+		{"/project-dirs", `hx-get="/project-dirs?dir=shortcut"`},
+		{"/project-dirs?q=private", `hx-get="/project-dirs?dir=shortcut%2Fprivate"`},
+		{"/project-dirs?dir=shortcut%2Fprivate", `data-project-path="` + filepath.Join(dir, "outside", "private") + `"`},
+		{"/project-dirs?dir=shortcut%2Fprivate", `hx-get="/project-dirs?dir=shortcut">Up one folder`},
 		{"/project-dirs?dir=..%2Foutside&q=private", "Can't browse this folder"},
 		{"/project-dirs?dir=..%2Foutside&hidden=1", "Can't browse this folder"},
 		{"/project-dirs?dir=.hidden", "Can't browse this folder"},
@@ -361,12 +423,12 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Fatalf("unauthenticated folder browse: %d", w.Code)
 	}
 	rootHTML := request(http.MethodGet, "/project-dirs", true, "", nil).Body.String()
-	for _, name := range []string{".hidden", "not-a-folder", "shortcut", "Up one folder"} {
+	for _, name := range []string{".hidden", "not-a-folder", "Up one folder"} {
 		if strings.Contains(rootHTML, name) {
 			t.Errorf("unexpected %q at browse root", name)
 		}
 	}
-	for _, invalid := range []string{"../outside", filepath.Join(dir, "outside"), "shortcut", ".hidden", "not-a-folder"} {
+	for _, invalid := range []string{"../outside", filepath.Join(dir, "outside"), ".hidden", "not-a-folder"} {
 		w := request(http.MethodGet, "/project-dirs?dir="+url.QueryEscape(invalid), true, "", nil)
 		if !strings.Contains(html.UnescapeString(w.Body.String()), "Can't browse this folder") || strings.Contains(w.Body.String(), "data-project-path=") {
 			t.Errorf("unexpected browse response for %q: %s", invalid, w.Body.String())

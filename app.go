@@ -936,6 +936,7 @@ func (a app) answer(w http.ResponseWriter, r *http.Request) {
 
 const (
 	maxProjectPath     = 4096
+	maxProjectSymlinks = 5
 	projectSearchLimit = 1000
 	// Search the most recently changed top-level folders first.
 	projectSearchRecent = 10
@@ -944,9 +945,73 @@ const (
 )
 
 type projectSearchDir struct {
-	path    string
+	projectFolder
+	rel     string
 	level   int // 0 for a direct child of the search folder.
 	modTime time.Time
+}
+
+// Keep the resolved path and hop count separate from the picker's path through the links.
+type projectFolder struct {
+	path string
+	hops int
+}
+
+func (f projectFolder) resolve(path string) (projectFolder, error) {
+	if filepath.IsAbs(path) {
+		vol := filepath.VolumeName(path)
+		f.path, path = vol+string(filepath.Separator), path[len(vol):]
+	}
+	for name := range strings.SplitSeq(filepath.ToSlash(path), "/") {
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			f.path = filepath.Dir(f.path)
+			continue
+		}
+		next := filepath.Join(f.path, name)
+		if len(next) > maxProjectPath || !fs.ValidPath(name) || strings.ContainsAny(name, "\x00\r\n") {
+			return projectFolder{}, errors.New("unsupported project path")
+		}
+		info, err := os.Lstat(next)
+		if err != nil {
+			return projectFolder{}, fmt.Errorf("stat project folder: %w", err)
+		}
+		if info.IsDir() {
+			f.path = next
+			continue
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			return projectFolder{}, errors.New("project path is not a directory")
+		}
+		if f.hops >= maxProjectSymlinks {
+			return projectFolder{}, errors.New("too many project symlinks")
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return projectFolder{}, fmt.Errorf("read project symlink: %w", err)
+		}
+		// Resolve each component before processing any '..' in the target.
+		f.hops++
+		f, err = f.resolve(target)
+		if err != nil {
+			return projectFolder{}, err
+		}
+	}
+	return f, nil
+}
+
+func (f projectFolder) child(entry fs.DirEntry) (projectFolder, bool) {
+	if entry.IsDir() {
+		f.path = filepath.Join(f.path, entry.Name())
+		return f, len(f.path) <= maxProjectPath
+	}
+	if entry.Type()&os.ModeSymlink != 0 {
+		child, err := f.resolve(entry.Name())
+		return child, err == nil
+	}
+	return projectFolder{}, false
 }
 
 type projectDir struct {
@@ -1005,35 +1070,41 @@ func (a app) readProjectDirs(ctx context.Context, dir, query string, opts projec
 		}
 		v.Parent = filepath.ToSlash(filepath.Dir(local))
 	}
-	root, err := os.OpenRoot(a.projectRoot)
+	root, err := filepath.EvalSymlinks(a.projectRoot)
 	if err != nil {
-		return v, fmt.Errorf("open project browse root: %w", err)
+		return v, fmt.Errorf("resolve project browse root: %w", err)
 	}
-	defer func() { _ = root.Close() }()
-	folder, err := root.OpenRoot(local)
+	folder, err := (projectFolder{path: root}).resolve(local)
 	if err != nil {
-		return v, fmt.Errorf("open project folder: %w", err)
+		return v, fmt.Errorf("resolve project folder: %w", err)
 	}
-	defer func() { _ = folder.Close() }()
 	if query != "" {
 		if err := v.search(ctx, folder, full); err != nil {
 			return v, fmt.Errorf("search project folders: %w", err)
 		}
-		v.Path = full
-		return v, nil
-	}
-	entries, err := fs.ReadDir(folder.FS(), ".")
-	if err != nil {
-		return v, fmt.Errorf("list project folders: %w", err)
-	}
-	v.Path = full
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() && opts.validChild(full, name) {
-			rel := filepath.ToSlash(filepath.Join(local, name))
-			v.Dirs = append(v.Dirs, projectDir{Name: name, Relative: rel})
+	} else {
+		dir, err := os.OpenRoot(folder.path)
+		if err != nil {
+			return v, fmt.Errorf("open project folder: %w", err)
+		}
+		defer func() { _ = dir.Close() }()
+		entries, err := fs.ReadDir(dir.FS(), ".")
+		if err != nil {
+			return v, fmt.Errorf("list project folders: %w", err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !opts.validChild(full, name) {
+				continue
+			}
+			if _, ok := folder.child(entry); ok {
+				rel := filepath.ToSlash(filepath.Join(local, name))
+				v.Dirs = append(v.Dirs, projectDir{Name: name, Relative: rel})
+			}
 		}
 	}
+	// Submit the resolved path so projects match the worker's directory.
+	v.Path = folder.path
 	return v, nil
 }
 
@@ -1041,12 +1112,12 @@ func (o projectDirOptions) validChild(parent, name string) bool {
 	return o.browsable(name) && fs.ValidPath(name) && len(filepath.Join(parent, name)) <= maxProjectPath
 }
 
-func (v *projectDirsView) search(ctx context.Context, folder *os.Root, full string) error {
+func (v *projectDirsView) search(ctx context.Context, folder projectFolder, full string) error {
 	remaining := projectSearchLimit
 	query := strings.ToLower(v.Query)
 	// Read one folder, recording its matches and returning its visible children.
-	scan := func(parent string, level int) ([]projectSearchDir, error) {
-		dir, err := folder.OpenRoot(parent)
+	scan := func(parent projectSearchDir) ([]projectSearchDir, error) {
+		dir, err := os.OpenRoot(parent.path)
 		if err != nil {
 			return nil, fmt.Errorf("open search folder: %w", err)
 		}
@@ -1056,7 +1127,7 @@ func (v *projectDirsView) search(ctx context.Context, folder *os.Root, full stri
 			return nil, fmt.Errorf("open search listing: %w", err)
 		}
 		defer func() { _ = f.Close() }()
-		base := filepath.Join(full, parent)
+		base := filepath.Join(full, parent.rel)
 		var children []projectSearchDir
 		// Read incrementally so no directory is scanned past the shared budget.
 		for remaining > 0 {
@@ -1072,15 +1143,22 @@ func (v *projectDirsView) search(ctx context.Context, folder *os.Root, full stri
 			}
 			entry := entries[0]
 			name := entry.Name()
-			if !entry.IsDir() || !v.validChild(base, name) || !v.Deps && slices.Contains(projectDepDirs, name) {
+			if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+				continue
+			}
+			if !v.validChild(base, name) || !v.Deps && slices.Contains(projectDepDirs, name) {
+				continue
+			}
+			folder, ok := parent.child(entry)
+			if !ok {
 				continue
 			}
 			remaining--
-			rel := filepath.Join(parent, name)
-			child := projectSearchDir{path: rel, level: level}
-			if parent == "." {
+			rel := filepath.Join(parent.rel, name)
+			child := projectSearchDir{projectFolder: folder, rel: rel, level: parent.level + 1}
+			if parent.level == -1 {
 				// A folder removed mid-search sorts last and fails its own scan.
-				if info, err := entry.Info(); err == nil {
+				if info, err := os.Stat(folder.path); err == nil {
 					child.modTime = info.ModTime()
 				}
 			}
@@ -1093,12 +1171,12 @@ func (v *projectDirsView) search(ctx context.Context, folder *os.Root, full stri
 		}
 		return children, nil
 	}
-	top, err := scan(".", 0)
+	top, err := scan(projectSearchDir{projectFolder: folder, rel: ".", level: -1})
 	if err != nil {
 		return err
 	}
 	slices.SortFunc(top, func(a, b projectSearchDir) int {
-		return cmp.Or(b.modTime.Compare(a.modTime), strings.Compare(a.path, b.path))
+		return cmp.Or(b.modTime.Compare(a.modTime), strings.Compare(a.rel, b.rel))
 	})
 	// Walk breadth-first, deferring anything at maxLevel or below to the last pass.
 	var deferred []projectSearchDir
@@ -1106,7 +1184,7 @@ func (v *projectDirsView) search(ctx context.Context, folder *os.Root, full stri
 		for len(queue) > 0 && remaining > 0 && ctx.Err() == nil {
 			next := queue[0]
 			queue = queue[1:]
-			children, err := scan(next.path, next.level+1)
+			children, err := scan(next)
 			if err != nil {
 				v.Incomplete = true
 			}
