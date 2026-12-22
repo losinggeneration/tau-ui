@@ -65,7 +65,7 @@
           <input type="hidden" name="session" value="{{.Session}}">
           <ul id="palette" class="command-palette" role="listbox" aria-label="Commands" hidden></ul>
           <label for="prompt" class="sr-only">Message Tau</label>
-          <textarea id="prompt" class="prompt" name="text" rows="2" placeholder="Message Tau, type / for commands or @ for files" aria-controls="palette" aria-autocomplete="list" data-commands="/worker/{{.ID}}/commands" data-complete="/worker/{{.ID}}/complete"></textarea>
+          <textarea id="prompt" class="prompt" name="text" rows="2" placeholder="Message Tau, type / for commands or @ for files" aria-controls="palette" aria-autocomplete="list" data-commands="/worker/{{.ID}}/commands" data-complete="/worker/{{.ID}}/complete"{{if .Suggest}} data-suggest="/worker/{{.ID}}/suggest"{{end}}></textarea>
           <fieldset class="attachment-controls" aria-label="Attachments">
             <label class="attachment-picker">
               <input id="attachments" class="sr-only" name="attachment" type="file" multiple>
@@ -75,6 +75,7 @@
             <p id="attachment-status" class="notice error" role="status"></p>
           </fieldset>
           <div class="composer-actions">
+            {{if .Suggest}}<button type="button" class="quiet suggestion-chip" id="use-suggestion" hidden>Use suggestion</button>{{end}}
             <button type="button" class="quiet more-button" data-open="session" aria-label="Session controls" title="Session controls">⋯</button>
             <button type="button" class="quiet mutation" hx-post="/worker/{{.ID}}/interrupt" hx-target="#notice" hx-include="#prompt-form [name=session]" hx-disable="this" id="interrupt" form="interrupt-form" disabled>Interrupt</button>
             <button type="submit" class="quiet follow" name="behavior" value="follow_up" disabled>Follow up</button>

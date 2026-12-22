@@ -724,6 +724,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/controls/pick?kind=forget&session=session&before=gone", `before=gone" hx-target="closest li" hx-swap="outerHTML">Try again`, "Forget from a message"},
 		{"/worker/worker/commands", "skill:review", `"help"`},
 		{"/worker/worker/last-reply", "Last reply", ""},
+		{"/worker/worker", `data-suggest="/worker/worker/suggest"`, ""},
+		{"/worker/worker", `id="use-suggestion" hidden>Use suggestion</button>`, ""},
 	} {
 		w := request(http.MethodGet, check.path, true, "", nil)
 		body := w.Body.String()
@@ -1412,5 +1414,25 @@ func TestQuotaSkipsMissingWindows(t *testing.T) {
 		if got := quotaForModel(model, &stats, time.Now()); got != nil {
 			t.Errorf("quotaForModel(%q) = %+v, want nil", model, got)
 		}
+	}
+}
+
+func TestSuggestPrompts(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", true},
+		{"1", true},
+		{"0", false},
+		{"false", false},
+		{"maybe", true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("TAU_UI_SUGGEST_PROMPTS", tc.value)
+			if got := suggestPrompts(); got != tc.want {
+				t.Errorf("suggestPrompts() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

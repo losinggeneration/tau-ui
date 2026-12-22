@@ -53,6 +53,8 @@ TAU_UI_TLS_CA=/etc/tau-ui/ca.pem
 
 The file holds the password, so keep it private with `chmod 600`. Tau UI warns when other users can read it. A relative path in the file resolves against the directory that holds the file, so `TAU_UI_PROJECT_ROOT=projects` means `~/.config/tau-ui/projects` for the default location.
 
+Once a turn ends, Tau UI guesses your next prompt. The guess shows as grey text in the empty prompt box. Press Tab or → to copy it into the box, or tap **Use suggestion** on a phone. It never sends on its own, and it needs at least two typed prompts in the session. Each guess costs one extra model call, so set `TAU_UI_SUGGEST_PROMPTS=0` to turn it off.
+
 An environment variable beats the file, and a flag beats both. So `TAU_UI_PASSWORD=other go run .` overrides the file, and `-listen :8787` overrides `TAU_UI_LISTEN`.
 
 ## Run it as a systemd user service

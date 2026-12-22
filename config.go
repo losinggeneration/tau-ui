@@ -20,6 +20,7 @@ var tauUIConfigKeys = []string{
 	"TAU_UI_TLS_KEY",
 	"TAU_UI_TLS_CA",
 	"TAU_UI_PROJECT_ROOT",
+	"TAU_UI_SUGGEST_PROMPTS",
 }
 
 // tauUIConfigPathKeys are the settings that name a path. A relative path in

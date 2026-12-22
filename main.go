@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -234,10 +235,26 @@ func serve(ctx context.Context, addr, tlsCert, tlsKey, socket, password, project
 	}
 }
 
+// suggestPrompts reports whether next-prompt suggestions are on. They are
+// unless TAU_UI_SUGGEST_PROMPTS says otherwise; a value it can't read keeps
+// them on.
+func suggestPrompts() bool {
+	value := setting("TAU_UI_SUGGEST_PROMPTS", "true")
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		log.Printf("TAU_UI_SUGGEST_PROMPTS=%q isn't true or false; suggestions stay on", value)
+		return true
+	}
+	return on
+}
+
 func newApp(ctx context.Context, socket, password, projectRoot string, caCert []byte) http.Handler {
 	hub := newEventHub()
 	a := app{socket: socket, inbox: &inboxOrder{hub: hub}, restarts: newRestartWatch(), hub: hub, projectRoot: projectRoot}
 	a.restarts.hub = hub
+	if suggestPrompts() {
+		a.suggestions = &suggestCache{}
+	}
 	if path, err := statePath("dismissed-limits.json"); err != nil {
 		log.Printf("find dismissals: %v", err)
 	} else {
@@ -277,6 +294,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("GET /worker/{id}/last-reply", a.lastReply)
 	mux.HandleFunc("GET /worker/{id}/commands", a.commands)
 	mux.HandleFunc("POST /worker/{id}/complete", a.completePath)
+	mux.HandleFunc("GET /worker/{id}/suggest", a.suggest)
 	mux.HandleFunc("GET /project-dirs", a.projectDirs)
 	mux.HandleFunc("POST /start", a.start)
 	mux.HandleFunc("GET /projects", a.projectsPage)

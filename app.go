@@ -34,6 +34,8 @@ type app struct {
 	hub         *eventHub
 	projectRoot string
 	projects    *projectStore
+	// suggestions is nil when TAU_UI_SUGGEST_PROMPTS turns them off.
+	suggestions *suggestCache
 }
 
 var errDial = errors.New("Can't reach Tau. Check that the daemon is running.")
@@ -243,6 +245,8 @@ type pageView struct {
 	// Start is the project's start-panel worktree data; nil keeps the panel
 	// in its plain single-directory form.
 	Start *startPanelView
+	// Suggest lets an idle, empty message box ask for a next-prompt guess.
+	Suggest bool
 }
 
 // DisplayName names the open conversation.
@@ -251,7 +255,7 @@ func (v pageView) DisplayName() string {
 }
 
 func (a app) page(w http.ResponseWriter, r *http.Request) {
-	v := pageView{ID: r.PathValue("id")}
+	v := pageView{ID: r.PathValue("id"), Suggest: a.suggestions != nil}
 	if pid := r.URL.Query().Get("project"); pid != "" {
 		if p, ok := a.projects.get(pid); ok {
 			v.Project = &p

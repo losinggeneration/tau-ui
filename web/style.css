@@ -1515,6 +1515,15 @@ textarea.prompt,
   background: var(--bg-deep);
 }
 
+.prompt.suggested::placeholder {
+  font-style: italic;
+}
+
+/* A keyboard takes a suggestion with Tab or →, so only touch screens get the chip. */
+@media (hover: hover) and (pointer: fine) {
+  .suggestion-chip { display: none; }
+}
+
 .composer-actions {
   display: flex;
   flex-wrap: wrap;

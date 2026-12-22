@@ -327,3 +327,135 @@ test("typing @ offers the instance's files and applies the chosen one", async ()
   await new Promise(resolve => setTimeout(resolve, 200));
   assert.equal(requests.length, 1);
 });
+
+function suggestHarness({ suggest = "/worker/w/suggest", running = "false", queued = false, reply = "run the tests" } = {}) {
+  const listeners = {};
+  const documentListeners = {};
+  const requests = [];
+  const store = new Map();
+  const element = extra => ({
+    addEventListener(name, handler) { (this.listeners ??= {})[name] = handler; },
+    querySelector: () => null, querySelectorAll: () => [],
+    setAttribute(name, value) { this[`@${name}`] = value; }, getAttribute(name) { return this[`@${name}`] ?? null; },
+    matches: () => false, closest: () => null, dataset: {}, ...extra,
+  });
+  const prompt = element({
+    value: "", placeholder: "Message Tau", focus() {},
+    dataset: suggest ? { suggest } : {},
+    classList: { names: new Set(), toggle(name, on) { on ? this.names.add(name) : this.names.delete(name); } },
+    addEventListener(name, handler) { (listeners[name] ??= []).push(handler); },
+    dispatchEvent(event) { for (const handler of listeners[event.type] ?? []) handler(event); },
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
+  });
+  const state = { session: "session", ready: "true", running };
+  const entries = [{ dataset: { entry: "e1" } }];
+  const feed = element({ firstElementChild: { dataset: state }, querySelectorAll: selector => selector === "[data-entry]" ? entries : [] });
+  const chip = element({ hidden: true });
+  const nodes = {
+    "#prompt": prompt, "#prompt-form": element({ elements: { session: { value: "session" } } }), "#notice": element(),
+    "#controls": element(), "#feed": feed, "#scroll-feed": element(), "#send": element(), "#interrupt": element(),
+    "#attachments": element({ files: [] }), "#controls-body": element(), "#palette": element({ hidden: true }),
+    "#queue-panel": element({ hidden: !queued }), "#use-suggestion": chip,
+  };
+  runInNewContext(script, {
+    document: {
+      querySelector: selector => nodes[selector] ?? null, querySelectorAll: () => [],
+      body: { addEventListener() {} },
+      addEventListener: (name, handler) => { (documentListeners[name] ??= []).push(handler); },
+    },
+    location: { pathname: "/worker/w" },
+    sessionStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
+    localStorage: { getItem: () => null, setItem() {} },
+    htmx: { process() {}, trigger() {} },
+    fetch: async url => { requests.push(url); return { ok: true, text: async () => `${reply}\n` }; },
+    Event: class { constructor(type) { this.type = type; } },
+    URLSearchParams, setTimeout, clearTimeout, setInterval, clearInterval,
+  });
+  const key = (name, extra = {}) => {
+    const event = { key: name, preventDefault() { this.prevented = true; }, ...extra };
+    for (const handler of listeners.keydown ?? []) handler(event);
+    return Boolean(event.prevented);
+  };
+  // A feed refresh is what moves the conversation along.
+  const refresh = () => documentListeners["htmx:after:swap"].forEach(handler => handler({ detail: { ctx: { target: feed, swap: "innerMorph" } } }));
+  const settle = () => new Promise(resolve => setTimeout(resolve, 400));
+  return { prompt, chip, requests, store, state, entries, key, refresh, settle };
+}
+
+test("an idle instance suggests a next prompt that Tab copies into the box", async () => {
+  const h = suggestHarness();
+  await h.settle();
+  assert.deepEqual(h.requests, ["/worker/w/suggest?session=session&entry=e1"]);
+  assert.equal(h.prompt.placeholder, "run the tests");
+  assert.equal(h.prompt.classList.names.has("suggested"), true);
+  assert.equal(h.chip.hidden, false);
+  assert.equal(h.store.size, 0, "a suggestion isn't a draft");
+
+  assert.equal(h.key("Tab", { shiftKey: true }), false);
+  assert.equal(h.key("Tab"), true);
+  assert.equal(h.prompt.value, "run the tests");
+  assert.equal(h.prompt.selectionStart, "run the tests".length);
+  assert.equal(h.prompt.placeholder, "Message Tau");
+  assert.equal(h.chip.hidden, true);
+  assert.equal(h.store.get("tau-draft:session"), "run the tests", "taking it saves the draft");
+  // Tab goes back to moving focus once the box has text.
+  assert.equal(h.key("Tab"), false);
+
+  // The same idle point doesn't ask again.
+  h.refresh();
+  await h.settle();
+  assert.equal(h.requests.length, 1);
+});
+
+test("→ and the phone chip take a suggestion too", async () => {
+  const arrow = suggestHarness();
+  await arrow.settle();
+  assert.equal(arrow.key("ArrowRight"), true);
+  assert.equal(arrow.prompt.value, "run the tests");
+
+  const chip = suggestHarness();
+  await chip.settle();
+  chip.chip.listeners.click();
+  assert.equal(chip.prompt.value, "run the tests");
+  assert.equal(chip.chip.hidden, true);
+
+  // Typing hides the chip, and clearing the box brings it back.
+  const typed = suggestHarness();
+  await typed.settle();
+  typed.prompt.value = "no";
+  typed.prompt.dispatchEvent({ type: "input" });
+  assert.equal(typed.chip.hidden, true);
+  typed.prompt.value = "";
+  typed.prompt.dispatchEvent({ type: "input" });
+  assert.equal(typed.chip.hidden, false);
+});
+
+test("suggestions wait for an idle instance with nothing queued", async () => {
+  for (const options of [{ running: "true" }, { queued: true }, { suggest: "" }]) {
+    const h = suggestHarness(options);
+    await h.settle();
+    assert.deepEqual(h.requests, [], JSON.stringify(options));
+    assert.equal(h.key("Tab"), false);
+  }
+
+  // A run that starts takes the suggestion away; the next idle point asks again.
+  const h = suggestHarness();
+  await h.settle();
+  h.state.running = "true";
+  h.refresh();
+  assert.equal(h.prompt.placeholder, "Message Tau");
+  assert.equal(h.chip.hidden, true);
+  h.state.running = "false";
+  h.entries.push({ dataset: { entry: "e2" } });
+  h.refresh();
+  await h.settle();
+  assert.deepEqual(h.requests, ["/worker/w/suggest?session=session&entry=e1", "/worker/w/suggest?session=session&entry=e2"]);
+});
+
+test("a draft in the box keeps its place over a suggestion", async () => {
+  const h = suggestHarness();
+  h.prompt.value = "my own words";
+  await h.settle();
+  assert.deepEqual(h.requests, []);
+  assert.equal(h.prompt.placeholder, "Message Tau");
+});

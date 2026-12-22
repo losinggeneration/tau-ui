@@ -171,6 +171,7 @@ function syncComposer() {
     button.disabled = !ready || sending;
   }
   document.querySelector("#interrupt").disabled = !ready || state.running !== "true";
+  suggestNext(state);
 }
 
 // Tick in the browser: changing the feed HTML every second would force a full swap.
@@ -235,8 +236,66 @@ function saveDraft() {
 }
 
 promptBox?.addEventListener("input", saveDraft);
+
+// A next-prompt suggestion shows as the empty box's placeholder, so it never
+// reaches the saved draft. Tab, → or the chip copies it in; it's never sent
+// by itself.
+const promptHint = promptBox?.placeholder;
+const suggestionChip = document.querySelector("#use-suggestion");
+let suggestKey = "";
+let suggestion = "";
+let suggestTimer = 0;
+
+function showSuggestion(text) {
+  suggestion = text;
+  promptBox.placeholder = text || promptHint;
+  promptBox.classList.toggle("suggested", Boolean(text));
+  if (suggestionChip) suggestionChip.hidden = !text;
+}
+
+// suggestNext asks once per idle point: the last entry, no run, nothing
+// queued. The short wait lets a finished turn's feed settle, so it asks once.
+function suggestNext(state) {
+  const url = promptBox?.dataset.suggest;
+  if (!url) return;
+  const entry = [...feed.querySelectorAll("[data-entry]")].at(-1)?.dataset.entry;
+  const idle = !reconnecting && state?.ready === "true" && state.running !== "true" && (queuePanel?.hidden ?? true);
+  const key = idle && entry ? `${state.session}\n${entry}` : "";
+  if (key === suggestKey) return;
+  suggestKey = key;
+  clearTimeout(suggestTimer);
+  if (suggestion) showSuggestion("");
+  if (!key) return;
+  suggestTimer = setTimeout(() => {
+    if (promptBox.value) return;
+    fetch(`${url}?${new URLSearchParams({session: state.session, entry})}`)
+      .then(response => response.ok ? response.text() : "")
+      .then(text => { if (suggestKey === key && !promptBox.value) showSuggestion(text.trim()); })
+      .catch(() => { /* No suggestion this time. */ });
+  }, 300);
+}
+
+function takeSuggestion() {
+  if (!suggestion || promptBox.value) return false;
+  promptBox.value = suggestion;
+  showSuggestion("");
+  promptBox.focus();
+  promptBox.setSelectionRange(promptBox.value.length, promptBox.value.length);
+  promptBox.dispatchEvent(new Event("input"));
+  return true;
+}
+suggestionChip?.addEventListener("click", takeSuggestion);
+promptBox?.addEventListener("input", () => {
+  if (suggestionChip) suggestionChip.hidden = !suggestion || Boolean(promptBox.value);
+});
+
 promptBox?.addEventListener("keydown", event => {
   if (paletteKey(event)) return;
+  const plain = !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing;
+  if (plain && (event.key === "Tab" || event.key === "ArrowRight") && takeSuggestion()) {
+    event.preventDefault();
+    return;
+  }
   if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) ||
       event.shiftKey || event.altKey || event.isComposing) return;
   event.preventDefault();
