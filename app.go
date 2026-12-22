@@ -419,7 +419,13 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected, af
 		}
 	}
 	v.UsageWait = live.UsageLimitWait
-	v.split((contentSource{id, v.Session}).transcript(s.History.Entries, live), s.History.Entries, after)
+	entries := s.History.Entries
+	if after == "" {
+		entries, v.Before = reachPrompt(entries, v.Before, func(before string) (*client.History, error) {
+			return c.HistoryPreview(ctx, id, v.Session, before)
+		})
+	}
+	v.split((contentSource{id, v.Session}).transcript(entries, live), entries, after)
 	for _, raw := range s.UIRequests {
 		var d dialog
 		if err := json.Unmarshal(raw, &d); err != nil {
@@ -428,6 +434,32 @@ func snapshot(ctx context.Context, c *client.CoordinatedClient, id, expected, af
 		v.Requests = append(v.Requests, d)
 	}
 	return v, nil
+}
+
+// promptPagesMax bounds how far back a first load reads for the last prompt.
+const promptPagesMax = 16
+
+// reachPrompt puts older pages in front of entries until they include the
+// last prompt, so a reopened conversation shows its whole latest turn rather
+// than the last few tool calls. A page that fails to load ends the search and
+// leaves the rest to Load older messages.
+func reachPrompt(entries []client.HistoryEntry, before string, older func(string) (*client.History, error)) ([]client.HistoryEntry, string) {
+	for range promptPagesMax {
+		if before == "" || slices.ContainsFunc(entries, isPrompt) {
+			break
+		}
+		page, err := older(before)
+		if err != nil {
+			break
+		}
+		entries, before = append(page.Entries, entries...), page.Before
+	}
+	return entries, before
+}
+
+func isPrompt(e client.HistoryEntry) bool {
+	var msg struct{ Role string }
+	return json.Unmarshal(e.Message, &msg) == nil && msg.Role == "user"
 }
 
 // split sorts the rows into saved and live, and with a cursor still in the

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -132,5 +133,50 @@ func TestFeedSendsOnlyChanges(t *testing.T) {
 	body = rec.Body.String()
 	if !strings.Contains(body, `<div id="latest">`) || !strings.Contains(body, "Run both") || strings.Contains(body, "hx-swap-oob") || strings.Contains(body, "hx-partial") {
 		t.Errorf("whole feed:\n%s", body)
+	}
+}
+
+// A first load reads back to the last prompt, so a long run of tool calls
+// doesn't hide what was asked.
+func TestFirstLoadReachesPrompt(t *testing.T) {
+	entry := func(id, role string) client.HistoryEntry {
+		return client.HistoryEntry{EntryID: id, Message: json.RawMessage(`{"Role":"` + role + `"}`)}
+	}
+	pages := map[string]client.History{
+		"b":  {Entries: []client.HistoryEntry{entry("a2", "assistant"), entry("a3", "toolResult")}, Before: "a2"},
+		"a2": {Entries: []client.HistoryEntry{entry("ask", "user"), entry("a1", "assistant")}, Before: "ask"},
+	}
+	var asked []string
+	older := func(before string) (*client.History, error) {
+		asked = append(asked, before)
+		page, ok := pages[before]
+		if !ok {
+			return nil, errors.New("gone")
+		}
+		return &page, nil
+	}
+	ids := func(entries []client.HistoryEntry) []string {
+		var out []string
+		for _, e := range entries {
+			out = append(out, e.EntryID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, role, before, wantBefore string
+		want, asked                    []string
+	}{
+		{"prompt in window", "user", "b", "b", []string{"b"}, nil},
+		{"prompt pages back", "toolResult", "b", "ask", []string{"ask", "a1", "a2", "a3", "b"}, []string{"b", "a2"}},
+		{"start of session", "toolResult", "", "", []string{"b"}, nil},
+		{"page fails", "toolResult", "x", "x", []string{"b"}, []string{"x"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked = nil
+			entries, before := reachPrompt([]client.HistoryEntry{entry("b", tc.role)}, tc.before, older)
+			if before != tc.wantBefore || !slices.Equal(ids(entries), tc.want) || !slices.Equal(asked, tc.asked) {
+				t.Fatalf("entries %v, before %q, asked %v", ids(entries), before, asked)
+			}
+		})
 	}
 }
