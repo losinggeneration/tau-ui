@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -196,6 +197,24 @@ func textAttachment(text string, preview bool) (messageAttachment, bool) {
 	return messageAttachment{Name: name, Text: body}, closed || preview
 }
 
+// Tau swaps each @path in a prompt for a tag the Markdown renderer drops, so
+// the reference would vanish from the bubble. Put the @path back.
+var refPlaceholder = regexp.MustCompile(`<file name=("(?:[^"\\]|\\.)*")>\[(?:attached|image content)\]</file>|<directory name=("(?:[^"\\]|\\.)*")>\n</directory>`)
+
+func restoreRefs(text string, code bool) string {
+	return refPlaceholder.ReplaceAllStringFunc(text, func(tag string) string {
+		m := refPlaceholder.FindStringSubmatch(tag)
+		path, err := strconv.Unquote(m[1] + m[2])
+		if err != nil {
+			return tag
+		}
+		if code {
+			return "`@" + path + "`"
+		}
+		return "@" + path
+	})
+}
+
 func (src contentSource) userMessage(entry string, msg sdk.Message, preview bool) message {
 	bubble := message{ID: "entry:" + entry, Role: "user"}
 	var text, copyText []string
@@ -218,11 +237,12 @@ func (src contentSource) userMessage(entry string, msg sdk.Message, preview bool
 				}
 			}
 			if strings.TrimSpace(block.Text) != "" {
-				copyText = append(copyText, block.Text)
 				if file, ok := textAttachment(block.Text, preview); ok {
+					copyText = append(copyText, block.Text)
 					bubble.Attachments = append(bubble.Attachments, file)
 				} else {
-					text = append(text, block.Text)
+					copyText = append(copyText, restoreRefs(block.Text, false))
+					text = append(text, restoreRefs(block.Text, true))
 				}
 			}
 		case ai.ContentBlockImage:
@@ -244,8 +264,8 @@ func (src contentSource) userMessage(entry string, msg sdk.Message, preview bool
 		bubble.Text = strings.TrimSpace(msg.Text)
 	} else {
 		bubble.Text = strings.Join(text, "\n\n")
-		if len(copyText) != len(text) {
-			bubble.copyText = strings.Join(copyText, "\n\n")
+		if copied := strings.Join(copyText, "\n\n"); copied != bubble.Text {
+			bubble.copyText = copied
 		}
 	}
 	return bubble

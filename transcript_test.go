@@ -82,3 +82,24 @@ func TestTextAttachmentPreviewAndExpansion(t *testing.T) {
 		}
 	}
 }
+
+func TestUserMessageRestoresAtReferences(t *testing.T) {
+	src := contentSource{"worker", "session"}
+	msg := sdk.Message{Role: "user", Content: []ai.ContentBlock{
+		{Type: ai.ContentBlockText, Text: `look at <file name="main.go">[attached]</file> and <directory name="/src/web">` + "\n" + `</directory>`},
+		{Type: ai.ContentBlockText, Text: "<file name=\"main.go\">\npackage main\n</file>"},
+	}}
+	got := src.userMessage("e", msg, false)
+	if want := "look at `@main.go` and `@/src/web`"; got.Text != want {
+		t.Fatalf("Text = %q, want %q", got.Text, want)
+	}
+	if html := string(renderMarkdown(got.Text)); !strings.Contains(html, "<code>@main.go</code>") {
+		t.Fatalf("rendered %q", html)
+	}
+	if copied := got.CopyText(); !strings.HasPrefix(copied, "look at @main.go and @/src/web\n\n<file") {
+		t.Fatalf("CopyText = %q", copied)
+	}
+	if len(got.Attachments) != 1 || got.Attachments[0].Name != "main.go" {
+		t.Fatalf("Attachments = %+v", got.Attachments)
+	}
+}

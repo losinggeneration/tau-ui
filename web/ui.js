@@ -1230,6 +1230,7 @@ function drawPalette() {
     return item;
   }));
   palette.hidden = paletteMatches.length === 0;
+  palette.children[paletteActive]?.scrollIntoView({ block: "nearest" });
 }
 
 // completePaths asks the instance for files matching the @path being typed.
