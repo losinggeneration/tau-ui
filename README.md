@@ -21,7 +21,7 @@ Tau UI is a personal project. I wrote it for my own use, and I have no desire to
    go run .
    ```
 
-4. Open `http://127.0.0.1:8787/` and sign in as `tau` with that password. To launch an instance, open **Start an instance**, select **Browse folders**, and navigate to a project on the Tau host. Select **Use this folder** to start the instance there. You can also enter the path manually and select **Start instance**.
+4. Open `http://127.0.0.1:8787/` and sign in as `tau` with that password. To launch an instance, open **Start an instance**, select **Browse folders**, and navigate to a project on the Tau host. Select **Use this folder** to start the instance there. To make a folder that doesn't exist yet, expand **New folder**, enter a name, and select **Create folder**. The picker opens the new folder. You can also enter the path manually and select **Start instance**.
 
 To start an instance outside Tau's sandbox, expand **Advanced** in **Start an instance** and select **Run without sandbox**. A daemon that itself runs inside a sandbox refuses this. An unsandboxed instance shows **⚠︎** in place of its status dot and a red edge on its card, and its conversation's **Conversation** label turns the same red.
 

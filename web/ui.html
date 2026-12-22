@@ -143,6 +143,22 @@
     <label><input type="checkbox" name="deps" value="1"{{if .Deps}} checked{{end}}> <span>Include dependency and build folders<span class="row-hint">node_modules, vendor, target</span></span></label>
   </details>
 </form>
+{{if not .Query}}
+<details class="project-dir-new"{{if .NewError}} open{{end}}>
+  <summary>New folder</summary>
+  <form hx-post="/project-dirs">
+    <input type="hidden" name="dir" value="{{.Dir}}">
+    {{if .Hidden}}<input type="hidden" name="hidden" value="1">{{end}}
+    {{if .Deps}}<input type="hidden" name="deps" value="1">{{end}}
+    <label for="project-dir-new-name">Folder name</label>
+    <div class="project-dir-search-row">
+      <input id="project-dir-new-name" name="name" value="{{.NewName}}" required maxlength="255" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="done">
+      <button type="submit" class="quiet">Create folder</button>
+    </div>
+    {{if .NewError}}<p class="notice error" data-project-new-error tabindex="-1">{{.NewError}}</p>{{end}}
+  </form>
+</details>
+{{end}}
 {{if .Query}}
 <div class="project-dir-actions">
   <p class="hint" data-project-search-status tabindex="-1">{{if .Dirs}}{{len .Dirs}} {{if eq (len .Dirs) 1}}match{{else}}matches{{end}}{{else}}No matching folders.{{end}}</p>

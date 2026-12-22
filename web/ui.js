@@ -677,14 +677,15 @@ document.addEventListener("htmx:before:request", event => {
     projectPicker.showModal();
   }
   projectDirNotice.classList.remove("error");
-  projectDirNotice.textContent = source.matches(".project-dir-search") ? "Searching folders…" : "Loading folders…";
+  projectDirNotice.textContent = source.matches(".project-dir-search") ? "Searching folders…" :
+    source.matches(".project-dir-new form") ? "Creating folder…" : "Loading folders…";
 });
 
 document.addEventListener("htmx:after:swap", event => {
   if (swapTarget(event) !== projectDirList || !projectPicker?.open) return;
   projectDirNotice.textContent = "";
   projectPicker.scrollTop = 0;
-  (projectDirList.querySelector("[data-project-search-status]") ??
+  (projectDirList.querySelector("[data-project-new-error], [data-project-search-status]") ??
     projectDirList.querySelector("[data-project-location]"))?.focus({preventScroll: true});
 });
 

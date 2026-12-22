@@ -761,6 +761,9 @@ a.instance[aria-current="page"]::before,
 .project-dir-search-row { display: flex; gap: 0.5rem; margin-top: 0.3rem; }
 .project-dir-search-row input { min-width: 0; }
 .project-dir-advanced { margin-top: 0.5rem; }
+.project-dir-new { margin-bottom: 0.75rem; }
+.project-dir-new .notice { margin: 0.3rem 0 0; }
+.project-dir-new > summary,
 .project-dir-advanced > summary,
 .start-advanced > summary { cursor: pointer; color: var(--text-dim); }
 .project-dir-advanced > label,

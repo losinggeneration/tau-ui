@@ -1022,6 +1022,8 @@ type projectDir struct {
 	Name, Relative string
 }
 
+const projectDirsError = "Can't browse this folder. Choose a different folder or enter the project path manually."
+
 // projectDirOptions are the picker's advanced search settings.
 type projectDirOptions struct {
 	Hidden bool // Browse and search dot-folders.
@@ -1034,6 +1036,7 @@ type projectDirsView struct {
 	Dirs                            []projectDir
 	Limited, Incomplete             bool
 	InHidden                        bool // The current folder is inside a dot-folder.
+	NewName, NewError               string
 }
 
 // Search skips these unless asked. Browsing still lists them.
@@ -1049,9 +1052,54 @@ func (a app) projectDirs(w http.ResponseWriter, r *http.Request) {
 	v, err := a.readProjectDirs(r.Context(), cmp.Or(q.Get("dir"), "."), strings.TrimSpace(q.Get("q")), opts)
 	if err != nil {
 		v.Dirs = nil
-		v.Error = "Can't browse this folder. Choose a different folder or enter the project path manually."
+		v.Error = projectDirsError
 	}
 	render(w, "project-dirs", v)
+}
+
+// createProjectDir makes a subfolder of the picker's folder, then opens it.
+func (a app) createProjectDir(w http.ResponseWriter, r *http.Request) {
+	opts := projectDirOptions{Hidden: r.FormValue("hidden") == "1", Deps: r.FormValue("deps") == "1"}
+	dir := cmp.Or(r.FormValue("dir"), ".")
+	name := strings.TrimSpace(r.FormValue("name"))
+	v, err := a.readProjectDirs(r.Context(), dir, "", opts)
+	if err == nil {
+		if problem := makeProjectDir(v.Path, name, opts); problem != "" {
+			v.NewName, v.NewError = name, problem
+			render(w, "project-dirs", v)
+			return
+		}
+		v, err = a.readProjectDirs(r.Context(), filepath.ToSlash(filepath.Join(dir, name)), "", opts)
+	}
+	if err != nil {
+		v.Dirs = nil
+		v.Error = projectDirsError
+	}
+	render(w, "project-dirs", v)
+}
+
+// makeProjectDir returns what went wrong, worded for the picker, or "".
+func makeProjectDir(parent, name string, opts projectDirOptions) string {
+	if name == "" || strings.ContainsRune(name, '/') || !fs.ValidPath(name) {
+		return "Enter a folder name without slashes."
+	}
+	if !opts.validChild(parent, name) {
+		if strings.HasPrefix(name, ".") && !opts.Hidden {
+			return "To create a hidden folder, turn on Include hidden folders."
+		}
+		return "That folder name isn't supported."
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return "Can't create a folder here."
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(name, 0o755); errors.Is(err, fs.ErrExist) {
+		return name + " already exists."
+	} else if err != nil {
+		return "Can't create a folder here."
+	}
+	return ""
 }
 
 // Folder navigation uses paths relative to the configured browse root.

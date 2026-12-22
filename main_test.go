@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -407,6 +408,22 @@ func TestHTTPToCoordinator(t *testing.T) {
 		if w.Code != 200 || !strings.Contains(html.UnescapeString(w.Body.String()), check.want) {
 			t.Fatalf("GET %s: %d, missing %q: %.1500s", check.path, w.Code, check.want, w.Body.String())
 		}
+	}
+	// A new folder opens once made. A bad name keeps the folder and says why.
+	for _, check := range []struct{ name, want string }{
+		{"fresh", `data-project-path="` + filepath.Join(project, "fresh") + `"`},
+		{"fresh", "fresh already exists."},
+		{"a/b", "Enter a folder name without slashes."},
+		{"..", "Enter a folder name without slashes."},
+		{".secret", "turn on Include hidden folders"},
+	} {
+		w := request(http.MethodPost, "/project-dirs", true, "http://example.com", url.Values{"dir": {projectName}, "name": {check.name}})
+		if w.Code != http.StatusOK || !strings.Contains(html.UnescapeString(w.Body.String()), check.want) {
+			t.Fatalf("POST /project-dirs %q: %d, missing %q: %.1500s", check.name, w.Code, check.want, w.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(project, ".secret")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("hidden folder made without Include hidden folders: %v", err)
 	}
 	manifest := request(http.MethodGet, "/app.webmanifest", true, "", nil)
 	if manifest.Code != http.StatusOK || manifest.Header().Get("Content-Type") != "application/manifest+json" ||

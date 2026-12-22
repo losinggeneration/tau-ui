@@ -296,6 +296,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("POST /worker/{id}/complete", a.completePath)
 	mux.HandleFunc("GET /worker/{id}/suggest", a.suggest)
 	mux.HandleFunc("GET /project-dirs", a.projectDirs)
+	mux.HandleFunc("POST /project-dirs", a.createProjectDir)
 	mux.HandleFunc("POST /start", a.start)
 	mux.HandleFunc("GET /projects", a.projectsPage)
 	mux.HandleFunc("GET /sidebar", a.sidebar)
