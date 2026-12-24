@@ -241,6 +241,8 @@ func (s projectStatusCount) Description() string {
 		return fmt.Sprintf("%d %s %s attention", s.Count, instances, need)
 	case "input":
 		return fmt.Sprintf("%d %s %s input", s.Count, instances, need)
+	case "waiting":
+		return fmt.Sprintf("%d %s %s waiting", s.Count, instances, are)
 	default:
 		return fmt.Sprintf("%d %s %s working", s.Count, instances, are)
 	}
@@ -248,6 +250,7 @@ func (s projectStatusCount) Description() string {
 
 // projectActivity keeps projects in alphabetical order within each activity
 // group. The first nonzero count picks the group; all counts stay on the row.
+// Waiting is counted but has no group, so those projects stay with the rest.
 func (a app) projectActivity(cards []instance) ([]projectActivityGroup, []instance) {
 	projects, other := a.projectGroups(cards, "")
 	const rest = workingGroup + 1
@@ -256,9 +259,9 @@ func (a app) projectActivity(cards []instance) ([]projectActivityGroup, []instan
 		activity[i] = projectActivityGroup{Key: group.Key, Title: group.Title}
 	}
 	for _, p := range projects {
-		var counts [rest]int
+		var counts [waitingGroup + 1]int
 		for _, card := range p.Items {
-			if i := instanceGroupIndex(card); i < rest {
+			if i := instanceGroupIndex(card); i < len(counts) {
 				counts[i]++
 			}
 		}
@@ -266,8 +269,10 @@ func (a app) projectActivity(cards []instance) ([]projectActivityGroup, []instan
 		at := rest
 		for i, count := range counts {
 			if count > 0 {
-				at = min(at, i)
-				row.Counts = append(row.Counts, projectStatusCount{Key: activity[i].Key, Count: count})
+				if i < rest {
+					at = min(at, i)
+				}
+				row.Counts = append(row.Counts, projectStatusCount{Key: instanceGroupOrder[i].Key, Count: count})
 			}
 		}
 		activity[at].Rows = append(activity[at].Rows, row)

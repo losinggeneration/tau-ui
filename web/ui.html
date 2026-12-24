@@ -175,10 +175,11 @@
 {{end}}
 
 {{define "activity-icon"}}
-{{- if or (eq . "attention") (eq . "input") (eq . "working") -}}
+{{- if or (eq . "attention") (eq . "input") (eq . "working") (eq . "waiting") -}}
 <svg class="activity-icon" data-status="{{.}}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
   {{if eq . "attention"}}<path d="M10.3 4.5 2.6 18a1.5 1.5 0 0 0 1.3 2.2h16.2a1.5 1.5 0 0 0 1.3-2.2L13.7 4.5a2 2 0 0 0-3.4 0zM12 9v4m0 3.5h.01"/>
   {{else if eq . "input"}}<path d="M21 11.5a8 8 0 0 1-8 8H4l2-4a8 8 0 1 1 15-4zM9 11h7m-7 4h4"/>
+  {{else if eq . "waiting"}}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
   {{else}}<path d="M21 4v6h-6M3 20v-6h6M4.4 9a8 8 0 0 1 13.2-3.6L21 10M3 14l3.4 4.6A8 8 0 0 0 19.6 15"/>{{end}}
 </svg>
 {{- end -}}

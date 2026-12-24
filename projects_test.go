@@ -183,7 +183,7 @@ func TestProjectActivity(t *testing.T) {
 		cards      []instance
 		wantGroups string
 	}{
-		{"mixed activity", cards, "[attention Gamma attention:2 input:1 working:1 Zeta attention:1] [input Beta input:1 working:1] [working Alpha working:1] [ Delta Epsilon] "},
+		{"mixed activity", cards, "[attention Gamma attention:2 input:1 working:1 waiting:1 Zeta attention:1] [input Beta input:1 working:1] [working Alpha working:1] [ Delta waiting:1 Epsilon] "},
 		{"no activity", nil, "[ Alpha Beta Delta Epsilon Gamma Zeta] "},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -215,7 +215,7 @@ func TestProjectTemplates(t *testing.T) {
 				Project: project{ID: "abc", Name: "Alpha", Path: "/tmp/alpha"},
 				Counts:  []projectStatusCount{{Key: "attention", Count: 2}, {Key: "input", Count: 1}, {Key: "working", Count: 4}},
 			}}},
-			{Rows: []projectRow{{Project: project{ID: "def", Name: "Beta", Path: "/tmp/beta"}}}},
+			{Rows: []projectRow{{Project: project{ID: "def", Name: "Beta", Path: "/tmp/beta"}, Counts: []projectStatusCount{{Key: "waiting", Count: 3}}}}},
 		},
 		Other: []instance{{Instance: coord.Instance{ID: "w2", CWD: "/tmp/zeta"}}},
 	}); err != nil {
@@ -227,6 +227,7 @@ func TestProjectTemplates(t *testing.T) {
 		`hx-target="#sidebar-view"`, `>Alpha</span>`, `title="/tmp/alpha"`,
 		`Needs attention<svg class="activity-icon" data-status="attention"`,
 		`title="2 instances need attention"`, `title="1 instance needs input"`, `title="4 instances are working"`,
+		`<svg class="activity-icon" data-status="waiting"`, `title="3 instances are waiting"`,
 		`class="sr-only">1 instance needs input</span>`,
 		`class="project-rest"`, `>Beta</span>`, "Other folders", `href="/worker/w2"`,
 	} {
