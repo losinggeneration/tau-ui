@@ -707,6 +707,26 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Fatalf("remove without an ID: %d %s", w.Code, w.Body.String())
 	}
 
+	// Send now needs a Tau that says it can, and a queue ID.
+	if strings.Contains(page, "/queue/send-now") {
+		t.Fatal("Send now shown for a Tau that can't send queued messages now")
+	}
+	setQueue(`"can_send_now":true,`, `{"id":"readonly","kind":"follow_up","editable":false,"text":"Preview only"}`)
+	page = request(http.MethodGet, "/worker/worker/feed?session=session", true, "", nil).Body.String()
+	if !strings.Contains(page, `name="id" value="readonly" hx-post="/worker/worker/queue/send-now"`) || !strings.Contains(page, `data-send-now="true"`) {
+		t.Fatalf("missing Send now: %s", page)
+	}
+	w = queuePost("send-now", url.Values{"id": {"readonly"}})
+	expectQueueCommands("send_queued_now:readonly")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Sent now.") {
+		t.Fatalf("send now: %d %s", w.Code, w.Body.String())
+	}
+	w = queuePost("send-now", url.Values{"id": {"gone"}})
+	expectQueueCommands("send_queued_now:gone")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Nothing was sent.") {
+		t.Fatalf("stale send now: %d %s", w.Code, w.Body.String())
+	}
+
 	// A paused, empty queue must stay visible or nothing can resume it.
 	queueJSON.Store(new(`{"steering":0,"follow_up":0,"follow_up_paused":true,"items":[]}`))
 	if page := request(http.MethodGet, "/worker/worker", true, "", nil).Body.String(); !strings.Contains(page, "data-queue-resume") || strings.Contains(page, `class="queue-panel mutation" hidden`) {
@@ -921,6 +941,16 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	if len(commands) != 0 {
 		t.Fatal("prompt sent more than once")
+	}
+	for text, want := range map[string]string{"now please": "", "old tau": "send a message right away, so it wasn"} {
+		w = request(http.MethodPost, path, true, "http://example.com", url.Values{"session": {"session"}, "text": {text}, "behavior": {"steer_now"}})
+		var command struct{ Args map[string]any }
+		if err := json.Unmarshal(<-commands, &command); err != nil || command.Args["streaming_behavior"] != "steer_now" {
+			t.Fatalf("send now command: %v %v", command.Args, err)
+		}
+		if want == "" && w.Header().Get("HX-Trigger") != "promptAccepted" || want != "" && !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("send now %q: %d %s", text, w.Code, w.Body.String())
+		}
 	}
 	f.Set("text", strings.Repeat("x", 1<<20))
 	w = request(http.MethodPost, path, true, "http://example.com", f)
@@ -1177,6 +1207,16 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 					commands <- f.Command
 					reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 				}
+			case "send_queued_now":
+				if string(cmd.Args["expected_session_id"]) != `"session"` {
+					t.Errorf("send now missing session guard: %s", f.Command)
+				}
+				commands <- f.Command
+				if string(cmd.Args["id"]) == `"gone"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"queue_changed","message":"That message has already left the queue or changed. Nothing was sent."}}`)
+				} else {
+					reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
+				}
 			case "remove_queued_message":
 				if string(cmd.Args["expected_session_id"]) != `"session"` {
 					t.Errorf("removal missing session guard: %s", f.Command)
@@ -1241,6 +1281,9 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 			case "send_message":
 				commands <- f.Command
 				reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
+				if string(cmd.Args["text"]) == `"old tau"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"invalid_args","message":"invalid streaming_behavior \"steer_now\": use steer or follow_up"}}`)
+				}
 			default:
 				t.Errorf("unexpected command: %s", f.Command)
 				return

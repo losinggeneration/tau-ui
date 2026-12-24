@@ -6,6 +6,7 @@ const viewport = document.querySelector("#scroll-feed");
 const composer = document.querySelector("#prompt-form");
 const promptBox = document.querySelector("#prompt");
 const send = document.querySelector("#send");
+const sendNow = document.querySelector("#prompt-form .send-now");
 const attachments = document.querySelector("#attachments");
 const attachmentList = document.querySelector("#attachment-list");
 const attachmentStatus = document.querySelector("#attachment-status");
@@ -170,6 +171,8 @@ function syncComposer() {
   for (const button of composer.querySelectorAll("button[type=submit]")) {
     button.disabled = !ready || sending;
   }
+  // Sending now only differs from Send while a run is going.
+  if (sendNow) sendNow.hidden = state?.running !== "true" || state.sendNow !== "true";
   document.querySelector("#interrupt").disabled = !ready || state.running !== "true";
   suggestNext(state);
 }
@@ -296,10 +299,10 @@ promptBox?.addEventListener("keydown", event => {
     event.preventDefault();
     return;
   }
-  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) ||
-      event.shiftKey || event.altKey || event.isComposing) return;
+  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
   event.preventDefault();
-  if (!event.repeat && !sending && !send.disabled) send.click();
+  const button = event.shiftKey && sendNow && !sendNow.hidden ? sendNow : send;
+  if (!event.repeat && !sending && !button.disabled) button.click();
 });
 
 function setAttachments(files) {

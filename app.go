@@ -304,6 +304,7 @@ type queueView struct {
 	SteeringPaused bool               `json:"steering_paused"`
 	FollowUpPaused bool               `json:"follow_up_paused"`
 	CanRemove      bool               `json:"can_remove"`
+	CanSendNow     bool               `json:"can_send_now"`
 	Items          []sdk.QueuedPrompt `json:"items"`
 }
 
@@ -668,7 +669,7 @@ func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 		result(w, "", errors.New("This page hasn't loaded the session yet. Wait for the conversation to load, then send again."))
 		return
 	}
-	if behavior != "steer" && behavior != "follow_up" {
+	if behavior != "steer" && behavior != "follow_up" && behavior != "steer_now" {
 		result(w, "", fmt.Errorf("Unknown send action %q.", behavior))
 		return
 	}
@@ -697,6 +698,9 @@ func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 		_, err = workerCommand(ctx, c, id, "send_message", args)
 		if errors.Is(err, coord.ErrFrameTooLarge) {
 			return errors.New("This message is larger than Tau's 1 MiB message limit, so it wasn't sent. Attach the text as a file instead.")
+		}
+		if behavior == "steer_now" && hasTauCode(err, "invalid_args") {
+			return errors.New("This Tau can't send a message right away, so it wasn't sent. Use Send, or update Tau.")
 		}
 		return err
 	})
@@ -857,6 +861,24 @@ func (a app) removeQueuedMessage(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("Could not confirm removal. Check the queue before trying again.")
 	}
 	result(w, "Queued message removed.", err)
+}
+
+// sendQueuedNow sends a queued message right away instead of at the next turn.
+func (a app) sendQueuedNow(w http.ResponseWriter, r *http.Request) {
+	if !form(w, r) {
+		return
+	}
+	session, id := r.PostForm.Get("session"), r.PostForm.Get("id")
+	if strings.TrimSpace(session) == "" || strings.TrimSpace(id) == "" {
+		result(w, "", errors.New("Choose a queued message to send."))
+		return
+	}
+	args := map[string]string{"expected_session_id": session, "id": id}
+	err := a.command(r, "send_queued_now", args, "")
+	if errors.Is(err, client.ErrOutcomeUnknown) {
+		err = errors.New("Could not confirm Tau got the message. Check the conversation before trying again.")
+	}
+	result(w, "Sent now.", err)
 }
 
 // editQueue saves the dialog and resumes what it paused. Tau replaces a

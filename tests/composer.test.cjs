@@ -37,6 +37,28 @@ test("composer shortcut activates Send without changing plain Enter", () => {
   assert.equal(clicks, 2);
 });
 
+test("Shift with the shortcut sends now while a run is going", () => {
+  const handlers = {};
+  const clicks = [];
+  const send = { disabled: false, click: () => clicks.push("send") };
+  const sendNow = { disabled: false, hidden: true, click: () => clicks.push("now") };
+  const prompt = { addEventListener: (event, handler) => handlers[event] = handler };
+  runInNewContext(script, {
+    document: {
+      querySelector: selector => ({ "#prompt": prompt, "#send": send, "#prompt-form .send-now": sendNow })[selector] ?? null,
+      body: { addEventListener() {} },
+      addEventListener() {},
+    },
+    location: { pathname: "/worker/w" },
+  });
+  const press = overrides => handlers.keydown({ key: "Enter", preventDefault() {}, ...overrides });
+  press({ ctrlKey: true, shiftKey: true });
+  sendNow.hidden = false;
+  press({ ctrlKey: true, shiftKey: true });
+  press({ metaKey: true });
+  assert.deepEqual(clicks, ["send", "now", "send"]);
+});
+
 function composerHarness(text, store = new Map(), search = "") {
   const handlers = {};
   const posts = [];

@@ -61,7 +61,7 @@
           <ul id="toast-list" class="toast-stack" aria-label="Notifications" aria-live="polite" aria-relevant="additions"></ul>
         </div>
         {{template "queue-panel" .Feed}}
-        <form id="prompt-form" class="mutation" method="post" hx-encoding="multipart/form-data" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .attachment-controls" hx-config="timeout:10m">
+        <form id="prompt-form" class="mutation" method="post" hx-encoding="multipart/form-data" hx-post="/worker/{{.ID}}/prompt" hx-target="#notice" hx-disable="find .primary, find .follow, find .send-now, find .attachment-controls" hx-config="timeout:10m">
           <input type="hidden" name="session" value="{{.Session}}">
           <ul id="palette" class="command-palette" role="listbox" aria-label="Commands" hidden></ul>
           <label for="prompt" class="sr-only">Message Tau</label>
@@ -79,6 +79,7 @@
             <button type="button" class="quiet more-button" data-open="session" aria-label="Session controls" title="Session controls">⋯</button>
             <button type="button" class="quiet mutation" hx-post="/worker/{{.ID}}/interrupt" hx-target="#notice" hx-include="#prompt-form [name=session]" hx-disable="this" id="interrupt" form="interrupt-form" disabled>Interrupt</button>
             <button type="submit" class="quiet follow" name="behavior" value="follow_up" disabled>Follow up</button>
+            <button type="submit" class="quiet send-now" name="behavior" value="steer_now" aria-keyshortcuts="Shift+Control+Enter Shift+Meta+Enter" title="Stop the reply or skip the remaining tools and send this now (Shift+Ctrl+Enter)" hidden disabled>Send now</button>
             <button type="submit" id="send" class="primary" name="behavior" value="steer" aria-keyshortcuts="Control+Enter Meta+Enter" title="Send (Ctrl+Enter or Command+Enter)" disabled>Send <span aria-hidden="true">↑</span></button>
           </div>
         </form>
@@ -429,7 +430,7 @@
 
 {{define "feed"}}
 {{if .OOB}}{{template "usage-chips" .}}{{template "session-chip" .}}{{template "plugin-status" .}}{{template "queue-panel" .}}{{end}}
-<div class="feed-state" id="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}"{{if .Append}} hx-swap-oob="outerMorph"{{end}}>
+<div class="feed-state" id="feed-state" data-session="{{.Session}}" data-ready="{{and (ne .Session "") (not .Error) (not .Changed)}}" data-running="{{.Busy}}"{{if .Append}} hx-swap-oob="outerMorph"{{end}} data-send-now="{{.Queue.CanSendNow}}">
 {{if .Error}}
   <p class="notice error" role="status">{{.Error}} Retrying automatically.</p>
 {{else if .Changed}}
@@ -532,7 +533,8 @@
   {{range .Items}}
   <li id="queued-{{.ID}}">
     <div><p class="eyebrow">{{if eq .Kind "steer"}}Steering{{else}}Follow-up{{end}}</p><p class="queue-preview">{{or .Text "Message with no text"}}</p></div>
-    {{if or .Editable (and $.Queue.CanRemove .ID)}}<div class="queue-actions">
+    {{if or .Editable (and $.Queue.CanRemove .ID) (and $.Queue.CanSendNow .ID)}}<div class="queue-actions">
+      {{if and $.Queue.CanSendNow .ID}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/send-now" hx-target="#notice" hx-disable="this">Send now</button>{{end}}
       {{if .Editable}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/pause" hx-target="#queue-editor-body">Edit</button>{{end}}
       {{if and $.Queue.CanRemove .ID}}<button type="button" class="quiet" name="id" value="{{.ID}}" hx-post="/worker/{{$.ID}}/queue/remove" hx-target="#notice" hx-confirm="Remove this queued message?" hx-disable="this">Remove</button>{{end}}
     </div>{{end}}
