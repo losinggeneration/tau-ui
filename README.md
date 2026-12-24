@@ -99,7 +99,7 @@ The standalone window hides Firefox's address bar without changing Tau UI's layo
 ## What you can do
 
 - Pick up work from the **Instances** sidebar. Tau UI groups instances by state, and a group appears only when it has an instance:
-  - **Needs attention**: a failed run, a state Tau UI doesn't recognize, or a new usage limit. Select **Dismiss** on a usage limit to move it to **Waiting**. It stays there across retries and Tau UI restarts until the run ends or hits a limit from another provider. Tau UI stores dismissals and deferrals in `$XDG_STATE_HOME/tau-ui/dismissed-limits.json`, or `~/.local/state/tau-ui/dismissed-limits.json` if `XDG_STATE_HOME` isn't set.
+  - **Needs attention**: a failed run, a state Tau UI doesn't recognize, or a new usage limit. Select **Dismiss** on a usage limit to move it to **Waiting**. If you reset a limit before the time it shows, send `/retry` to try again now. Once that reply starts, Tau retries every other instance waiting on the same provider's limit. It stays there across retries and Tau UI restarts until the run ends or hits a limit from another provider. Tau UI stores dismissals and deferrals in `$XDG_STATE_HOME/tau-ui/dismissed-limits.json`, or `~/.local/state/tau-ui/dismissed-limits.json` if `XDG_STATE_HOME` isn't set.
   - **Needs input**: the run finished, or Tau is waiting on a dialog. Select **Defer** if you've seen it but won't act on it yet. The instance moves to **Waiting** until its state changes, such as when a new run starts or another dialog opens.
   - **Working**: running, retrying after a provider error, or waiting for a plugin to resume it, such as when background subagents finish.
   - **Waiting**: paused, deferred, or asleep on a dismissed usage limit.
