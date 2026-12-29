@@ -830,7 +830,6 @@ a.instance[aria-current="page"]::before,
 .node-picker [role="option"]:hover,
 .node-picker [role="option"].active { background: var(--accent-soft); }
 .node-picker [role="option"][aria-selected="true"] { color: var(--accent-strong); font-weight: 600; }
-.node-picker [role="option"][aria-disabled="true"] { color: var(--text-faint); background: none; cursor: not-allowed; }
 .node-picker-empty { margin: 0.4rem 0.6rem; color: var(--text-faint); }
 .node-trust { display: flex; flex-direction: column; gap: 0.5rem; }
 .node-trust p { margin: 0; }

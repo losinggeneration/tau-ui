@@ -60,6 +60,16 @@ var testNodes = []coord.Node{
 	{Name: "laptop", State: coord.NodeUnreachable, Detail: "no route to host"},
 }
 
+func TestStartOnUnreachableNodeShowsTausReason(t *testing.T) {
+	fake := &nameCoordinator{inst: coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}, nodes: testNodes}
+	w := serveFake(t, fake)(http.MethodPost, "/start", url.Values{"cwd": {"/work/repo"}, "node": {"laptop"}})
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "node laptop is unreachable") || len(fake.nodeStarts) != 1 {
+		t.Errorf("start on an unreachable node = %d %s, starts %+v", w.Code, w.Body, fake.nodeStarts)
+	}
+}
+
 func TestStartPanelOffersNodes(t *testing.T) {
 	inst := coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}
 	page := serveFake(t, &nameCoordinator{inst: inst, nodes: testNodes})(http.MethodGet, "/", nil).Body.String()
@@ -69,7 +79,8 @@ func TestStartPanelOffersNodes(t *testing.T) {
 		`<input type="search" class="node-picker-search"`,
 		`<li id="start-node-0" role="option" data-value="" tabindex="-1" aria-selected="true">desk (this machine)</li>`,
 		`<li id="start-node-1" role="option" data-value="pi" tabindex="-1">pi - linux/arm64, 2 running</li>`,
-		`<li id="start-node-2" role="option" data-value="laptop" tabindex="-1" aria-disabled="true">laptop - unreachable: no route to host</li>`,
+		// Tau decides whether a node that isn't connected can take a start.
+		`<li id="start-node-2" role="option" data-value="laptop" tabindex="-1">laptop - unreachable: no route to host</li>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("start panel lacks %s:\n%s", want, page)

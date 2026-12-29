@@ -46,7 +46,7 @@ func TestCACertificateDownload(t *testing.T) {
 	}
 	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	path := filepath.Join(dir, "ca.pem")
-	if err := os.WriteFile(path, cert, 0600); err != nil {
+	if err := os.WriteFile(path, cert, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ca, err := readCACertificate(path)
@@ -54,7 +54,7 @@ func TestCACertificateDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})
-	if err := os.WriteFile(path, bytes.Join([][]byte{cert, keyPEM}, nil), 0600); err != nil {
+	if err := os.WriteFile(path, bytes.Join([][]byte{cert, keyPEM}, nil), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readCACertificate(path); err == nil {
@@ -79,7 +79,7 @@ func TestCACertificateDownload(t *testing.T) {
 func TestProjectDirSearchLimit(t *testing.T) {
 	root := t.TempDir()
 	for i := range projectSearchLimit + 1 {
-		if err := os.MkdirAll(filepath.Join(root, "projects", fmt.Sprintf("candidate-%04d", i)), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, "projects", fmt.Sprintf("candidate-%04d", i)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -101,7 +101,7 @@ func TestProjectDirSearchLimit(t *testing.T) {
 func TestProjectDirSearchOrder(t *testing.T) {
 	mkdir := func(t *testing.T, parts ...string) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Join(parts...), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Join(parts...), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -178,7 +178,7 @@ func TestProjectDirSearchOptions(t *testing.T) {
 		".config/vendor/match":   {Hidden: true, Deps: true},
 	}
 	for path := range want {
-		if err := os.MkdirAll(filepath.Join(root, path), 0700); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, path), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -309,11 +309,11 @@ func TestHTTPToCoordinator(t *testing.T) {
 	projectName := "A & B+ #%' "
 	project := filepath.Join(projectRoot, projectName)
 	for _, folder := range []string{filepath.Join(project, "nested", "Deeper"), filepath.Join(project, "empty"), filepath.Join(projectRoot, ".hidden", "nested"), filepath.Join(dir, "outside", "private")} {
-		if err := os.MkdirAll(folder, 0700); err != nil {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(projectRoot, "not-a-folder"), nil, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(projectRoot, "not-a-folder"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("../outside", filepath.Join(projectRoot, "shortcut")); err != nil {
@@ -471,7 +471,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	inbox := request(http.MethodGet, "/instances?active=ready-new", true, "", nil).Body.String()
 	previousIndex := -1
-	for _, marker := range []string{`data-instance-group="attention"`, `href="/worker/limited"`,
+	for _, marker := range []string{
+		`data-instance-group="attention"`, `href="/worker/limited"`,
 		`data-instance-group="input"`, `href="/worker/ready-new"`, `href="/worker/ready-old"`, `href="/worker/worker"`,
 		`<details class="instance-group" id="group-working" data-instance-group="working" open>`, `href="/worker/busy"`,
 		`<details class="instance-group" id="group-done" data-instance-group="done">`, `Exited project`,
@@ -701,9 +702,10 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Nothing was removed.") {
 		t.Fatalf("stale remove: %d %s", w.Code, w.Body.String())
 	}
+	// Tau says what's missing.
 	w = queuePost("remove", url.Values{})
-	expectQueueCommands()
-	if w.Code != http.StatusUnprocessableEntity {
+	expectQueueCommands("remove_queued_message:")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Choose a queued message to remove.") {
 		t.Fatalf("remove without an ID: %d %s", w.Code, w.Body.String())
 	}
 
@@ -750,7 +752,7 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/controls?tab=model&session=session", `aria-pressed="true" data-scope="scoped"`, ""},
 		{"/worker/worker/controls?tab=sessions&session=session", "Older work", ""},
 		{"/worker/worker/controls?tab=tools&session=session", "Sign-in needed", ""},
-		{"/worker/worker/controls?tab=tools&session=session", "can't report plugins yet", ""},
+		{"/worker/worker/controls?tab=tools&session=session", "report plugins yet. Update Tau", ""},
 		{"/worker/worker/controls?tab=model&session=old", "switched sessions", ""},
 		{"/worker/worker/controls?tab=sessions&session=session&project=pj", `name="project" value="pj"`, ""},
 		{"/worker/worker/controls/pick?kind=fork&session=session&project=pj", "First question", ""},
@@ -884,6 +886,32 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "switched sessions") || len(commands) != 0 {
 		t.Fatalf("stale session must not start a new one: %s", w.Body.String())
 	}
+	// Tau checks the session these act on; the page sends the one it shows.
+	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "tab": {"session"}, "action": {"fork"}, "value": {"e1"}})
+	if w.Header().Get("HX-Redirect") != "/worker/worker" {
+		t.Fatalf("fork should open the conversation: %v %s", w.Header(), w.Body.String())
+	}
+	if raw := string(<-commands); !strings.Contains(raw, `"type":"fork"`) || !strings.Contains(raw, `"expected_session_id":"session"`) || !strings.Contains(raw, `"entry_id":"e1"`) {
+		t.Fatalf("unexpected fork command: %s", raw)
+	}
+	w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"old"}, "tab": {"session"}, "action": {"fork"}, "value": {"e1"}})
+	if w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "switched sessions") || len(commands) != 0 {
+		t.Fatalf("stale session must not fork: %s", w.Body.String())
+	}
+	for session, want := range map[string]string{"session": "Interrupt requested.", "old": "switched sessions"} {
+		w = request(http.MethodPost, "/worker/worker/interrupt", true, "http://example.com", url.Values{"session": {session}})
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("interrupt for %s: %d %s", session, w.Code, w.Body.String())
+		}
+		if session == "session" {
+			if raw := string(<-commands); !strings.Contains(raw, `"type":"interrupt"`) || !strings.Contains(raw, `"expected_session_id":"session"`) {
+				t.Fatalf("unexpected interrupt command: %s", raw)
+			}
+		}
+	}
+	if len(commands) != 0 {
+		t.Fatalf("a stale interrupt reached the worker: %s", <-commands)
+	}
 	// A composer command answers in the notice line, with or without a body.
 	for _, body := range []string{"", "keep the API notes"} {
 		w = request(http.MethodPost, controlsPath, true, "http://example.com", url.Values{"session": {"session"}, "action": {"compact"}, "value": {body}, "inline": {"1"}})
@@ -942,7 +970,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if len(commands) != 0 {
 		t.Fatal("prompt sent more than once")
 	}
-	for text, want := range map[string]string{"now please": "", "old tau": "send a message right away, so it wasn"} {
+	// Tau's reason for refusing to send now reaches the page as it is.
+	for text, want := range map[string]string{"now please": "", "old tau": "invalid streaming_behavior", "plain session": "This session can&#39;t send a message right away."} {
 		w = request(http.MethodPost, path, true, "http://example.com", url.Values{"session": {"session"}, "text": {text}, "behavior": {"steer_now"}})
 		var command struct{ Args map[string]any }
 		if err := json.Unmarshal(<-commands, &command); err != nil || command.Args["streaming_behavior"] != "steer_now" {
@@ -1033,11 +1062,9 @@ func TestHTTPToCoordinator(t *testing.T) {
 	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"exited-session"}, "project": {"pj"}}); w.Header().Get("HX-Redirect") != "/worker/resumed?project=pj" {
 		t.Fatalf("resume from a project should keep its scope: %s", w.Body.String())
 	}
-	if w := request(http.MethodPost, "/worker/exited/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"stale"}}); w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "switched sessions") {
-		t.Fatalf("resume refused a stale session: %s", w.Body.String())
-	}
-	if w := request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"session"}}); w.Header().Get("HX-Redirect") != "" || !strings.Contains(w.Body.String(), "already running") {
-		t.Fatalf("resume refused a running instance: %s", w.Body.String())
+	// Tau answers a resume of a running session with its worker.
+	if w := request(http.MethodPost, "/worker/worker/lifecycle", true, "http://example.com", url.Values{"op": {"resume"}, "session": {"session"}}); w.Header().Get("HX-Redirect") != "/worker/worker" {
+		t.Fatalf("resume of a running instance should open it: %s", w.Body.String())
 	}
 }
 
@@ -1063,7 +1090,7 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 		t.Error(err)
 		return
 	}
-	if err := link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: []string{coord.OperationSavedSessionLaunch, coord.TypeStartUnsafeInstance}}); err != nil {
+	if err := link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: []string{coord.OperationSavedSessionLaunch, coord.OperationStopInSession, coord.TypeStartUnsafeInstance}}); err != nil {
 		t.Error(err)
 		return
 	}
@@ -1089,8 +1116,13 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				}
 			}
 		case coord.TypeStopInstance:
-			if f.InstanceID != inst.ID || (f.SessionID != "" && f.SessionID != inst.SessionID) {
+			if f.InstanceID != inst.ID {
 				t.Errorf("wrong lifecycle target: %+v", f)
+			}
+			// The coordinator refuses a stop of a session the worker left.
+			if f.SessionID != "" && f.SessionID != inst.SessionID {
+				reply.Error = &coord.Error{Code: coord.CodeConflict, Message: "instance switched sessions; select it again"}
+				break
 			}
 			stopped = true
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
@@ -1117,8 +1149,12 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				reply.Instance = &coord.Instance{ID: "resumed", CWD: f.CWD, SessionID: f.SessionID}
 				break
 			}
-			if !stopped || f.SessionID != inst.SessionID || f.CWD != inst.CWD {
+			if f.SessionID != inst.SessionID || f.CWD != inst.CWD {
 				t.Errorf("wrong restart target: %+v", f)
+			}
+			if !stopped {
+				reply.Instance = &inst
+				break
 			}
 			reply.Instance = &coord.Instance{ID: "restarted", CWD: inst.CWD, SessionID: inst.SessionID}
 		case coord.TypeCommand:
@@ -1222,7 +1258,9 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 					t.Errorf("removal missing session guard: %s", f.Command)
 				}
 				commands <- f.Command
-				if string(cmd.Args["id"]) == `"gone"` {
+				if string(cmd.Args["id"]) == `""` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"invalid_args","message":"Choose a queued message to remove."}}`)
+				} else if string(cmd.Args["id"]) == `"gone"` {
 					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"queue_changed","message":"That message has already left the queue or changed. Nothing was removed."}}`)
 				} else {
 					reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
@@ -1265,14 +1303,29 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"prefix":"@ma","items":[{"value":"@main.go","label":"main.go"},{"value":"@cmd/","label":"cmd/","description":"folder"}]}}`)
 			case "get_last_assistant_text":
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"text":"Last reply"}}`)
-			case "compact":
+			case "compact", "new_session", "fork", "interrupt":
+				// Tau refuses these for a session the worker no longer shows.
+				if string(cmd.Args["expected_session_id"]) != `"session"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"session_changed","message":"the instance switched sessions; nothing was changed"}}`)
+					break
+				}
+				if cmd.Type == "new_session" || cmd.Type == "interrupt" {
+					commands <- f.Command
+					reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"ok":true}}`)
+					break
+				}
+				if cmd.Type == "fork" {
+					commands <- f.Command
+					reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"ok":true,"session_id":"forked"}}`)
+					break
+				}
 				if strings.Contains(string(cmd.Args["custom_instructions"]), "too small") {
 					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"command_failed","message":"nothing to compact (session too small)"}}`)
 					break
 				}
 				commands <- f.Command
 				reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":{"ok":true}}`)
-			case "set_model", "set_thinking_level", "new_session":
+			case "set_model", "set_thinking_level":
 				if cmd.Type == "set_model" {
 					modelJSON.Store(new(string(cmd.Args["model_spec"])))
 				}
@@ -1283,6 +1336,9 @@ func fakeRPC(t *testing.T, link *coord.Link, commands chan<- json.RawMessage, mo
 				reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 				if string(cmd.Args["text"]) == `"old tau"` {
 					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"invalid_args","message":"invalid streaming_behavior \"steer_now\": use steer or follow_up"}}`)
+				}
+				if string(cmd.Args["text"]) == `"plain session"` {
+					reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":{"code":"not_supported","message":"This session can't send a message right away."}}`)
 				}
 			default:
 				t.Errorf("unexpected command: %s", f.Command)

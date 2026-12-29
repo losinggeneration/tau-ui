@@ -45,7 +45,8 @@ func (a app) completePath(w http.ResponseWriter, r *http.Request) {
 	err := a.rpc(r, 5*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		return call(ctx, c, r.PathValue("id"), "complete_path", map[string]any{"text": line, "cursor": cursor - start}, &out)
 	})
-	if err != nil && !unsupported(err) {
+	// A worker that can't complete paths just offers nothing.
+	if err != nil && !outdated(err) && !hasTauCode(err, "not_supported") {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

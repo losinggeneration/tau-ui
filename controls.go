@@ -139,10 +139,10 @@ type controlsView struct {
 	ThinkingUnsure bool
 	// History tab.
 	Sessions []savedSession
-	// Tools tab.
-	MCP                        []mcpServer
-	Plugins                    []pluginEntry
-	MCPMissing, PluginsMissing bool
+	// Tools tab. A note says why Tau listed no MCP servers or plugins.
+	MCP                 []mcpServer
+	Plugins             []pluginEntry
+	MCPNote, PluginNote string
 	// Fork or forget picker.
 	Pick    string
 	Entries []pickEntry
@@ -261,13 +261,17 @@ func call(ctx context.Context, c *client.CoordinatedClient, worker, name string,
 	return nil
 }
 
-// unsupported reports a command this worker doesn't have yet.
-func unsupported(err error) bool {
-	if err == nil {
-		return false
+// listNote explains why a list Tau couldn't give is empty: the worker is too
+// old for the command, or Tau says why this session has none. Other errors
+// get no note.
+func listNote(err error, outdatedNote string) string {
+	switch {
+	case outdated(err):
+		return outdatedNote
+	case hasTauCode(err, "not_supported"):
+		return err.Error()
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unknown command") || strings.Contains(msg, "not supported") || strings.Contains(msg, "unknown_command")
+	return ""
 }
 
 func loadControls(ctx context.Context, c *client.CoordinatedClient, v *controlsView) error {
@@ -302,8 +306,8 @@ func loadControls(ctx context.Context, c *client.CoordinatedClient, v *controlsV
 			Servers []mcpServer `json:"servers"`
 		}
 		err := call(ctx, c, v.ID, "get_mcp_servers", nil, &servers)
-		v.MCPMissing = unsupported(err)
-		if err != nil && !v.MCPMissing {
+		v.MCPNote = listNote(err, "This Tau worker can't report MCP servers yet. Update Tau and restart the instance.")
+		if err != nil && v.MCPNote == "" {
 			return err
 		}
 		v.MCP = servers.Servers
@@ -311,8 +315,8 @@ func loadControls(ctx context.Context, c *client.CoordinatedClient, v *controlsV
 			Entries []pluginEntry `json:"entries"`
 		}
 		err = call(ctx, c, v.ID, "get_plugins", nil, &plugins)
-		v.PluginsMissing = unsupported(err)
-		if err != nil && !v.PluginsMissing {
+		v.PluginNote = listNote(err, "This Tau worker can't report plugins yet. Update Tau and restart the instance.")
+		if err != nil && v.PluginNote == "" {
 			return err
 		}
 		// Plugins are listed; their individual tools are not.
@@ -353,8 +357,9 @@ func loadModels(ctx context.Context, c *client.CoordinatedClient, v *controlsVie
 			Model string `json:"model"`
 		} `json:"models"`
 	}
+	// Without a scope from Tau, every model is offered alike.
 	err := call(ctx, c, v.ID, "get_scoped_models", nil, &scope)
-	if err != nil && !unsupported(err) {
+	if err != nil && !outdated(err) && !hasTauCode(err, "not_supported") {
 		return err
 	}
 	if err == nil && scope.Patterns != nil {
@@ -429,8 +434,8 @@ func (a app) controlsPick(w http.ResponseWriter, r *http.Request) {
 			args["before"] = v.Before
 		}
 		err := call(ctx, c, v.ID, name, args, &out)
-		if unsupported(err) {
-			return errors.New("This Tau worker can't list fork points yet. Update Tau and restart the instance.")
+		if outdated(err) {
+			return errOutdated
 		}
 		v.Entries = out.Entries
 		if out.More && len(out.Entries) > 0 {
@@ -467,7 +472,6 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 		name     string
 		args     any
 		redirect bool
-		guard    bool
 		timeout  = 20 * time.Second
 	)
 	switch action {
@@ -480,43 +484,30 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 	case "steering_mode", "follow_up_mode":
 		name, args = "set_"+action, map[string]string{"mode": value}
 	case "name":
-		if strings.TrimSpace(value) == "" {
-			v.Error = "Enter a name for this session."
-			break
-		}
-		// The command has no session guard, so check before renaming.
-		name, args, guard, v.Notice = "set_session_name", map[string]string{"name": strings.TrimSpace(value)}, true, "Renamed."
+		name, args, v.Notice = "set_session_name", map[string]string{"name": strings.TrimSpace(value), "expected_session_id": v.Session}, "Renamed."
 	case "instance_name":
 		// An empty name clears it. The name belongs to the worker, so it
 		// needs no session guard.
-		clean, err := coord.NormalizeInstanceName(value)
-		if err != nil {
-			v.Error = fmt.Sprintf("Use one line of at most %d bytes for the instance name.", coord.MaxInstanceNameBytes)
-			break
-		}
-		name, value, v.Notice = action, clean, "Instance renamed."
-		if clean == "" {
+		name, v.Notice = action, "Instance renamed."
+		if strings.TrimSpace(value) == "" {
 			v.Notice = "Instance name cleared."
 		}
 	case "compact":
 		// Compaction replies only once it finishes.
-		name, args, guard, timeout, v.Notice = "compact", map[string]string{"custom_instructions": value}, true, 10*time.Minute, "History compacted."
+		name, args, timeout, v.Notice = "compact", map[string]string{"custom_instructions": value, "expected_session_id": v.Session}, 10*time.Minute, "History compacted."
 	case "retry":
 		name, args, v.Notice = "send_message", map[string]string{"text": "/retry", "expected_session_id": v.Session, "streaming_behavior": "steer"}, "Retrying the last run."
 	case "reload":
 		name, args, v.Notice = "slash_command", map[string]string{"name": "reload", "args": ""}, "Reloaded plugins and resources."
 	case "new":
-		name, args, guard, redirect = "new_session", struct{}{}, true, true
+		name, args, redirect = "new_session", map[string]string{"expected_session_id": v.Session}, true
 	case "resume":
-		if value == "" {
-			v.Error = "Choose a session to resume."
-			break
-		}
-		name, args, guard, redirect = "resume_session", map[string]string{"id": value}, true, true
+		// resumeSession picks the worker and builds the command.
+		name, redirect = "resume_session", true
 	case "pin", "unpin":
 		name, args = action+"_session", map[string]string{"id": value}
 	case "fork":
-		name, args, guard, redirect = "fork", map[string]string{"entry_id": value}, true, true
+		name, args, redirect = "fork", map[string]string{"entry_id": value, "expected_session_id": v.Session}, true
 	case "forget":
 		name, args, v.Notice = "forget", map[string]string{"expected_session_id": v.Session, "entry_id": value}, "Dropped those messages."
 	case "mcp_toggle":
@@ -543,38 +534,30 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 		if name != "" {
-			if guard && v.Session != "" {
-				s, err := c.Snapshot(ctx, v.ID)
-				if err != nil {
-					return err
-				}
-				if s.State.SessionID != v.Session {
-					return errors.New("This instance switched sessions. Reload the conversation first.")
-				}
-			}
-			if action == "resume" && c.CanLocateSession() {
-				target, err := resumeElsewhere(ctx, c, v.ID, value)
-				if err != nil {
-					return err
-				}
-				if target != "" {
-					v.ID = target
-					return nil
-				}
-			}
-			cctx, cancel := context.WithTimeout(ctx, timeout)
 			var err error
-			if action == "instance_name" {
+			switch action {
+			case "instance_name":
+				cctx, cancel := context.WithTimeout(ctx, timeout)
 				err = c.RenameInstance(cctx, v.ID, value)
-			} else {
+				cancel()
+			case "resume":
+				// Starting a worker for the session can take longer than a command.
+				var target string
+				if target, err = resumeSession(ctx, c, v.ID, value, v.Session); err == nil {
+					v.ID = target
+				}
+			default:
+				cctx, cancel := context.WithTimeout(ctx, timeout)
 				err = call(cctx, c, v.ID, name, args, nil)
+				cancel()
 			}
-			cancel()
 			switch {
 			case errors.Is(err, client.ErrOutcomeUnknown):
 				err = errors.New("Tau may have applied this. Check before trying again; nothing was resent.")
-			case unsupported(err):
-				err = errors.New("This Tau worker doesn't support that yet. Update Tau and restart the instance.")
+			case outdated(err):
+				err = errOutdated
+			case errors.Is(err, coord.ErrInvalidInstanceName):
+				err = fmt.Errorf("Use one line of at most %d bytes for the instance name.", coord.MaxInstanceNameBytes)
 			}
 			if inline || (redirect && err == nil) {
 				return err

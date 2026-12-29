@@ -71,7 +71,7 @@ func (a app) suggest(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		a.suggestions.put(id, key, out.Text)
-	case hasTauCode(err, "busy") || hasTauCode(err, "not_supported") || unsupported(err):
+	case hasTauCode(err, "busy") || hasTauCode(err, "not_supported") || outdated(err):
 		// Nothing to show, and nothing worth reporting.
 	default:
 		http.Error(w, err.Error(), http.StatusBadGateway)

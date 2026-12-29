@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,13 +36,26 @@ type nameCoordinator struct {
 	mu            sync.Mutex
 	inst          coord.Instance
 	noUnsafeStart bool
-	launched      *coord.Instance
+	// noNodeUnsafe leaves out unsafe_on_node only: this machine still starts
+	// instances outside the sandbox.
+	noNodeUnsafe bool
+	launched     *coord.Instance
 	// nodeStarts records each start that named a node.
 	nodeStarts []coord.Frame
 	// nodes answers list_nodes; nil leaves the operation out.
 	nodes []coord.Node
 	// nodesErr refuses list_nodes with this message.
 	nodesErr string
+	// others are listed after inst.
+	others []coord.Instance
+	// projects answers locate_session with each session's project; nil
+	// leaves the operation out.
+	projects map[string]string
+	// otherProject refuses resume_session as Tau does for a session of
+	// another project.
+	otherProject bool
+	// resumes records each resume_session as "id expected_session_id".
+	resumes []string
 }
 
 func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
@@ -50,13 +64,19 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 	if err != nil {
 		return
 	}
-	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch, coord.OperationInstanceNodes, coord.OperationNodeStart}
+	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch, coord.OperationStopInSession, coord.OperationInstanceNodes, coord.OperationNodeStart}
 	n.mu.Lock()
 	if !n.noUnsafeStart {
-		ops = append(ops, coord.TypeStartUnsafeInstance, coord.OperationNodeUnsafe)
+		ops = append(ops, coord.TypeStartUnsafeInstance)
+		if !n.noNodeUnsafe {
+			ops = append(ops, coord.OperationNodeUnsafe)
+		}
 	}
 	if n.nodes != nil || n.nodesErr != "" {
 		ops = append(ops, coord.TypeListNodes)
+	}
+	if n.projects != nil {
+		ops = append(ops, coord.TypeLocateSession)
 	}
 	n.mu.Unlock()
 	if link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: ops}) != nil {
@@ -71,13 +91,20 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		n.mu.Lock()
 		switch f.Type {
 		case coord.TypeListInstances, coord.TypeWatchInstances:
-			reply.Instances = []coord.Instance{n.inst}
+			reply.Instances = append([]coord.Instance{n.inst}, n.others...)
+		case coord.TypeLocateSession:
+			reply.SessionID, reply.CWD = f.SessionID, n.projects[f.SessionID]
 		case coord.TypeListNodes:
 			reply.Nodes = n.nodes
 			if n.nodesErr != "" {
 				reply.Error = &coord.Error{Code: coord.CodeUnavailable, Message: n.nodesErr}
 			}
 		case coord.TypeStopInstance:
+			// The coordinator checks the session only of a linked worker.
+			if f.SessionID != "" && n.inst.LinkState != coord.LinkExited && f.SessionID != n.inst.SessionID {
+				reply.Error = &coord.Error{Code: coord.CodeConflict, Message: "instance switched sessions; select it again"}
+				break
+			}
 			n.inst.LinkState = coord.LinkExited
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 		case coord.TypeStartInstance, coord.TypeStartUnsafeInstance:
@@ -86,6 +113,10 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 			}
 			if f.Node != "" && f.SessionID == "" && !f.NoSync {
 				reply.Sync = &coord.SyncReport{Roots: []coord.SyncRoot{{Directory: f.CWD, Target: "/home/pi" + f.CWD, Files: 7}}}
+			}
+			if i := slices.IndexFunc(n.nodes, func(node coord.Node) bool { return node.Name == f.Node }); i >= 0 && n.nodes[i].State != coord.NodeConnected {
+				reply.Error = &coord.Error{Code: coord.CodeUnavailable, Message: "node " + f.Node + " is unreachable"}
+				break
 			}
 			if f.Node != "" && f.Trust == "" {
 				reply.Error = &coord.Error{Code: coord.CodeTrustRequired, Message: "untrusted project"}
@@ -96,19 +127,31 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		case coord.TypeCommand:
 			var cmd struct {
 				Type string
-				Args struct{ Name string }
+				Args map[string]string
 			}
 			if err := json.Unmarshal(f.Command, &cmd); err != nil {
 				t.Error(err)
 			}
 			result := `{}`
+			refusal := ""
 			switch cmd.Type {
 			case "set_instance_name":
-				n.inst.Name = cmd.Args.Name
+				n.inst.Name = cmd.Args["name"]
 			case "get_state":
 				result = `{"session_id":"session"}`
+			case "resume_session":
+				n.resumes = append(n.resumes, cmd.Args["id"]+" "+cmd.Args["expected_session_id"])
+				switch {
+				case cmd.Args["expected_session_id"] != n.inst.SessionID:
+					refusal = `{"code":"session_changed","message":"the instance switched sessions; nothing was changed"}`
+				case n.otherProject:
+					refusal = `{"code":"other_project","message":"saved session belongs to another project"}`
+				}
 			}
 			reply.Result = json.RawMessage(`{"type":"response","ok":true,"result":` + result + `}`)
+			if refusal != "" {
+				reply.Result = json.RawMessage(`{"type":"response","ok":false,"error":` + refusal + `}`)
+			}
 		}
 		n.mu.Unlock()
 		if link.Send(reply) != nil {
@@ -199,15 +242,19 @@ func TestInstanceNameLifecycle(t *testing.T) {
 
 	for _, op := range []string{"restart", "resume"} {
 		for _, test := range []struct {
-			name          string
-			unsafe        bool
-			noUnsafeStart bool
-			node          string
+			name                        string
+			unsafe                      bool
+			noUnsafeStart, noNodeUnsafe bool
+			node                        string
+			// refused is part of the reason Tau gives for starting nothing.
+			refused string
 		}{
 			{name: "sandboxed"},
 			{name: "on another node", node: "pi"},
 			{name: "unsandboxed", unsafe: true},
-			{name: "daemon cannot start unsandboxed", unsafe: true, noUnsafeStart: true},
+			{name: "unsandboxed on another node", unsafe: true, node: "pi"},
+			{name: "daemon cannot start unsandboxed", unsafe: true, noUnsafeStart: true, refused: "without the sandbox"},
+			{name: "daemon cannot start unsandboxed on nodes", unsafe: true, node: "pi", noNodeUnsafe: true, refused: "outside the sandbox"},
 		} {
 			t.Run(op+"/"+test.name, func(t *testing.T) {
 				fake.mu.Lock()
@@ -219,21 +266,21 @@ func TestInstanceNameLifecycle(t *testing.T) {
 					fake.inst.LinkState = coord.LinkExited
 				}
 				before := fake.inst.LinkState
-				fake.noUnsafeStart = test.noUnsafeStart
+				fake.noUnsafeStart, fake.noNodeUnsafe = test.noUnsafeStart, test.noNodeUnsafe
 				fake.launched = nil
 				fake.mu.Unlock()
 				t.Cleanup(func() {
 					fake.mu.Lock()
 					fake.inst = original
-					fake.noUnsafeStart = false
+					fake.noUnsafeStart, fake.noNodeUnsafe = false, false
 					fake.mu.Unlock()
 				})
 				w := request(http.MethodPost, "/worker/worker/lifecycle", url.Values{"op": {op}, "session": {"session"}})
 				fake.mu.Lock()
 				launched, state, nodeStarts := fake.launched, fake.inst.LinkState, fake.nodeStarts
 				fake.mu.Unlock()
-				if test.noUnsafeStart {
-					if w.Code != http.StatusUnprocessableEntity || launched != nil || state != before || !strings.Contains(w.Body.String(), "without the sandbox") {
+				if test.refused != "" {
+					if w.Code != http.StatusUnprocessableEntity || launched != nil || state != before || !strings.Contains(w.Body.String(), test.refused) {
 						t.Fatalf("%s should leave the original worker unchanged: replacement=%+v, state=%q, response=%s", op, launched, state, w.Body)
 					}
 					return

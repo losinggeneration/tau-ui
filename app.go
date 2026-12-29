@@ -190,7 +190,6 @@ func (a app) loadRegistry(ctx context.Context, c *client.CoordinatedClient, acti
 // loadCards fetches every instance and turns it into a sidebar card, most
 // recently active first.
 func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active string) ([]instance, error) {
-	restart := restartSupported(c)
 	items, err := c.ListInstances(ctx)
 	if err != nil {
 		return nil, err
@@ -203,7 +202,8 @@ func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active 
 	cards := make([]instance, 0, len(items))
 	for _, item := range items {
 		i := summary(item)
-		i.Active, i.Restart, i.Dismissed = i.ID == active, restart, dismissed[i.ID]
+		// Tau says which instances it could bring back after a stop.
+		i.Active, i.Restart, i.Dismissed = i.ID == active, c.CheckResume(item) == nil, dismissed[i.ID]
 		cards = append(cards, i)
 	}
 	return cards, nil
@@ -616,32 +616,33 @@ func failure(err error) notice {
 	return notice{Text: err.Error(), Error: true}
 }
 
-func (a app) command(r *http.Request, name string, args any, guardSession string) error {
+func (a app) command(r *http.Request, name string, args any) error {
 	return a.rpc(r, 20*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
-		id := r.PathValue("id")
-		if guardSession != "" {
-			s, err := c.Snapshot(ctx, id)
-			if err != nil {
-				return err
-			}
-			if s.State.SessionID != guardSession {
-				return errors.New("This instance switched sessions. Open the active session first.")
-			}
-		}
-		_, err := workerCommand(ctx, c, id, name, args)
+		_, err := workerCommand(ctx, c, r.PathValue("id"), name, args)
 		return err
 	})
 }
 
+// sessionSwitched explains a request for a session the instance no longer
+// shows. Tau's session_changed refusal says the same.
+const sessionSwitched = "This instance switched sessions. Open the active session first."
+
+// workerCommand runs a worker command and passes on the reason Tau gives
+// for refusing it, under the error code it gave.
 func workerCommand(ctx context.Context, c *client.CoordinatedClient, id, name string, args any) (*client.Response, error) {
 	reply, err := c.Command(ctx, id, client.Command{Type: name, Args: args})
 	if err != nil || reply.OK {
 		return reply, err
 	}
-	if reply.Error != nil && reply.Error.Message != "" {
-		return nil, tauError{reply.Error.Code, reply.Error.Message}
+	if reply.Error == nil {
+		return nil, errors.New("Tau refused the request.")
 	}
-	return nil, errors.New("Tau refused the request.")
+	message := cmp.Or(reply.Error.Message, "Tau refused the request.")
+	if reply.Error.Code == "session_changed" {
+		// Tau's text is worded for its own clients; this one says what to do here.
+		message = sessionSwitched
+	}
+	return nil, tauError{reply.Error.Code, message}
 }
 
 // tauError keeps a worker's error code for callers that handle it specially.
@@ -649,10 +650,21 @@ type tauError struct{ Code, Message string }
 
 func (e tauError) Error() string { return e.Message }
 
+// hasTauCode reports whether err is a refusal from Tau with code, from a
+// worker or from the coordinator.
 func hasTauCode(err error, code string) bool {
-	e, ok := errors.AsType[tauError](err)
+	if e, ok := errors.AsType[tauError](err); ok {
+		return e.Code == code
+	}
+	e, ok := errors.AsType[*coord.Error](err)
 	return ok && e.Code == code
 }
+
+// outdated reports a command the worker is too old to know.
+func outdated(err error) bool { return hasTauCode(err, "unknown_command") }
+
+// errOutdated replaces an outdated worker's refusal, which only names the command.
+var errOutdated = errors.New("This Tau worker doesn't support that yet. Update Tau and restart the instance.")
 
 func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 	if err := parsePromptForm(w, r); err != nil {
@@ -666,17 +678,10 @@ func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
-	text, session := r.PostForm.Get("text"), r.PostForm.Get("session")
-	behavior := r.PostForm.Get("behavior")
-	if behavior == "" {
-		behavior = "steer"
-	}
+	text, session, behavior := r.PostForm.Get("text"), r.PostForm.Get("session"), r.PostForm.Get("behavior")
 	if session == "" {
+		// Without it the message would go to whatever session the worker shows.
 		result(w, "", errors.New("This page hasn't loaded the session yet. Wait for the conversation to load, then send again."))
-		return
-	}
-	if behavior != "steer" && behavior != "follow_up" && behavior != "steer_now" {
-		result(w, "", fmt.Errorf("Unknown send action %q.", behavior))
 		return
 	}
 	var files []*multipart.FileHeader
@@ -703,10 +708,7 @@ func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = workerCommand(ctx, c, id, "send_message", args)
 		if errors.Is(err, coord.ErrFrameTooLarge) {
-			return errors.New("This message is larger than Tau's 1 MiB message limit, so it wasn't sent. Attach the text as a file instead.")
-		}
-		if behavior == "steer_now" && hasTauCode(err, "invalid_args") {
-			return errors.New("This Tau can't send a message right away, so it wasn't sent. Use Send, or update Tau.")
+			return fmt.Errorf("This message is larger than Tau's %s message limit, so it wasn't sent. Attach the text as a file instead.", byteSize(coord.MaxFrameBytes))
 		}
 		return err
 	})
@@ -716,6 +718,17 @@ func (a app) prompt(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Trigger", "promptAccepted")
 	w.WriteHeader(http.StatusOK)
+}
+
+// byteSize writes n in the largest binary unit that divides it.
+func byteSize(n int) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // queueKinds is in delivery order. Resuming steering first stops an idle
@@ -748,7 +761,8 @@ func queueState(ctx context.Context, c *client.CoordinatedClient, id, session st
 		return q, err
 	}
 	if s.State.SessionID != session {
-		return q, errors.New("This instance switched sessions. Open the active session first.")
+		// The snapshot is of another session, so its queue isn't the one shown.
+		return q, errors.New(sessionSwitched)
 	}
 	if len(s.State.Queue) > 0 {
 		if err := json.Unmarshal(s.State.Queue, &q); err != nil {
@@ -856,13 +870,8 @@ func (a app) removeQueuedMessage(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	session, id := r.PostForm.Get("session"), r.PostForm.Get("id")
-	if strings.TrimSpace(session) == "" || strings.TrimSpace(id) == "" {
-		result(w, "", errors.New("Choose a queued message to remove."))
-		return
-	}
-	args := map[string]string{"expected_session_id": session, "id": id}
-	err := a.command(r, "remove_queued_message", args, "")
+	args := map[string]string{"expected_session_id": r.PostForm.Get("session"), "id": r.PostForm.Get("id")}
+	err := a.command(r, "remove_queued_message", args)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		err = errors.New("Could not confirm removal. Check the queue before trying again.")
 	}
@@ -874,13 +883,8 @@ func (a app) sendQueuedNow(w http.ResponseWriter, r *http.Request) {
 	if !form(w, r) {
 		return
 	}
-	session, id := r.PostForm.Get("session"), r.PostForm.Get("id")
-	if strings.TrimSpace(session) == "" || strings.TrimSpace(id) == "" {
-		result(w, "", errors.New("Choose a queued message to send."))
-		return
-	}
-	args := map[string]string{"expected_session_id": session, "id": id}
-	err := a.command(r, "send_queued_now", args, "")
+	args := map[string]string{"expected_session_id": r.PostForm.Get("session"), "id": r.PostForm.Get("id")}
+	err := a.command(r, "send_queued_now", args)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		err = errors.New("Could not confirm Tau got the message. Check the conversation before trying again.")
 	}
@@ -972,7 +976,7 @@ func (a app) interrupt(w http.ResponseWriter, r *http.Request) {
 		result(w, "", errors.New("Choose a connected session first."))
 		return
 	}
-	err := a.command(r, "interrupt", nil, session)
+	err := a.command(r, "interrupt", map[string]string{"expected_session_id": session})
 	result(w, "Interrupt requested.", err)
 }
 
@@ -981,12 +985,7 @@ func (a app) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	id, method := f.Get("request"), f.Get("method")
-	if id == "" || (method != "confirm" && method != "select" && method != "input") {
-		result(w, "", errors.New("This request can't be answered."))
-		return
-	}
-	args := map[string]any{"id": id, "method": method}
+	args := map[string]any{"id": f.Get("request"), "method": f.Get("method")}
 	switch f.Get("action") {
 	case "approve", "reject":
 		args["confirmed"] = f.Get("action") == "approve"
@@ -995,7 +994,7 @@ func (a app) answer(w http.ResponseWriter, r *http.Request) {
 	default:
 		args["value"] = f.Get("value")
 	}
-	result(w, "Response sent.", a.command(r, "ui_response", args, ""))
+	result(w, "Response sent.", a.command(r, "ui_response", args))
 }
 
 const (
@@ -1327,10 +1326,6 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 	cwd := r.PostForm.Get("cwd")
 	if !filepath.IsAbs(cwd) {
 		cwd = strings.TrimSpace(cwd)
-	}
-	if !filepath.IsAbs(cwd) || len(cwd) > maxProjectPath || strings.ContainsRune(cwd, 0) {
-		result(w, "", errors.New("Enter an absolute project path on the Tau host."))
-		return
 	}
 	// The node field is empty for this machine.
 	if node := r.PostForm.Get("node"); node != "" {

@@ -766,7 +766,7 @@ function nodeMatch(label, query) {
   for (const ch of label.toLowerCase()) if (ch === want[at]) at++;
   return at === want.length;
 }
-const nodeChoices = picker => [...picker.querySelectorAll('[role="option"]:not([hidden]):not([aria-disabled="true"])')];
+const nodeChoices = picker => [...picker.querySelectorAll('[role="option"]:not([hidden])')];
 function activateNode(picker, option) {
   picker.querySelector('[role="option"].active')?.classList.remove("active");
   option?.classList.add("active");
@@ -812,7 +812,7 @@ document.addEventListener("click", event => {
     const picker = button.closest(".node-picker");
     if (button.getAttribute("aria-expanded") === "true") closeNodePicker(picker, true);
     else openNodePicker(picker);
-  } else if (option && option.getAttribute("aria-disabled") !== "true") chooseNode(option);
+  } else if (option) chooseNode(option);
 });
 document.addEventListener("pointerdown", event => {
   for (const menu of document.querySelectorAll(".node-picker-menu:not([hidden])")) {

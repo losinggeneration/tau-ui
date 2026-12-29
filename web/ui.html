@@ -327,7 +327,7 @@
   <div class="node-picker-menu" hidden>
     <input type="search" class="node-picker-search" placeholder="Search machines" aria-label="Search machines" aria-controls="start-node-list" autocomplete="off" autocapitalize="off" spellcheck="false">
     <ul id="start-node-list" role="listbox" aria-label="Machines">
-      {{range $i, $n := .Nodes}}<li id="start-node-{{$i}}" role="option" data-value="{{if not $n.Local}}{{$n.Name}}{{end}}" tabindex="-1"{{if $n.Local}} aria-selected="true"{{else if ne $n.State "connected"}} aria-disabled="true"{{end}}>{{nodeOption $n}}</li>
+      {{range $i, $n := .Nodes}}<li id="start-node-{{$i}}" role="option" data-value="{{if not $n.Local}}{{$n.Name}}{{end}}" tabindex="-1"{{if $n.Local}} aria-selected="true"{{end}}>{{nodeOption $n}}</li>
       {{end}}
     </ul>
     <p class="node-picker-empty" hidden>No machines match.</p>
@@ -847,7 +847,7 @@
 {{define "controls-tools"}}
 <div data-panel="tools">
 <h3 class="group-title">MCP servers</h3>
-{{if .MCPMissing}}<p class="hint">This Tau worker can't report MCP servers yet. Update Tau and restart the instance.</p>
+{{if .MCPNote}}<p class="hint">{{.MCPNote}}</p>
 {{else}}
 <ul class="card-list">
   {{range .MCP}}
@@ -866,7 +866,7 @@
 </ul>
 {{end}}
 <h3 class="group-title">Plugins</h3>
-{{if .PluginsMissing}}<p class="hint">This Tau worker can't report plugins yet. Update Tau and restart the instance.</p>
+{{if .PluginNote}}<p class="hint">{{.PluginNote}}</p>
 {{else}}
 <ul class="card-list">
   {{range .Plugins}}

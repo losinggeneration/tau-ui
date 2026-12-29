@@ -61,10 +61,6 @@ func (a app) entryContent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if args.SessionID == "" || args.EntryID == "" || len(args.SessionID) > 256 || len(args.EntryID) > 256 {
-		http.Error(w, "Missing message or session", http.StatusBadRequest)
-		return
-	}
 	if part == "image" {
 		args.ImageIndex = &index
 	}
