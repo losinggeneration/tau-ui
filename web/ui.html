@@ -237,6 +237,7 @@
         {{range .Start.Worktrees}}<option value="{{.Path}}"{{if eq $.Start.Selected .Path}} selected{{end}}>{{.Label}} - worktree - {{.Path}}</option>{{end}}
         <option value="">New worktree…</option>
       </select>
+      {{template "start-node" .}}
       {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
       <div id="start-notice" class="notice" role="status"></div>
@@ -245,6 +246,7 @@
     <form method="post" hx-post="/start" hx-target="#start-notice" hx-disable="find button">
       <input type="hidden" name="cwd" value="{{.Project.Path}}">
       <input type="hidden" name="project" value="{{.Project.ID}}">
+      {{template "start-node" .}}
       {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance in {{.Project.Name}}</button>
       <div id="start-notice" class="notice" role="status"></div>
@@ -307,12 +309,41 @@
       <label for="directory">Project directory on the Tau host</label>
       <input id="directory" name="cwd" placeholder="/home/you/project" required maxlength="4096" autocapitalize="off" spellcheck="false">
       <button id="browse-project" type="button" class="quiet" data-browse="#directory" data-browse-submit aria-haspopup="dialog" hx-get="/project-dirs" hx-target="#project-dir-list" hx-sync="#project-dir-list:replace">Browse folders</button>
+      {{template "start-node" .}}
       {{template "start-advanced"}}
       <button type="submit" class="primary">Start instance</button>
       <div id="start-notice" class="notice" role="status"></div>
     </form>
   </details>
   {{end}}
+</div>
+{{end}}
+
+{{define "start-node"}}{{if .Nodes}}
+{{range .Nodes}}{{if .Local}}
+<label for="start-node">Run on</label>
+<input id="start-node" name="node" list="start-nodes" placeholder="{{nodeOption .}}" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false">
+<input type="hidden" name="local_node" value="{{.Name}}">
+{{end}}{{end}}
+<datalist id="start-nodes">
+  {{range .Nodes}}<option value="{{.Name}}" label="{{nodeOption .}}"></option>
+  {{end}}
+</datalist>
+<fieldset class="start-sync">
+  <legend class="sr-only">Project files on that machine</legend>
+  <label><input type="radio" name="sync" value="" checked> Sync the project there first</label>
+  <label><input type="radio" name="sync" value="no"> Use the copy already there</label>
+</fieldset>
+{{end}}{{end}}
+
+{{define "node-trust"}}
+<div class="node-trust">
+  {{with .Sync}}<p>Synced {{range $i, $r := .Roots}}{{if $i}}, {{end}}{{$r.Files}} files to {{$r.Target}}{{end}}.</p>{{end}}
+  <p><strong>Trust this project on {{.Node}}?</strong> It holds project settings or extensions that {{.Node}} hasn't been told to trust.</p>
+  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <button type="submit" name="trust" value="yes" class="primary">Trust on {{.Node}} and start</button>
+  <button type="submit" name="trust" value="no">Start without project resources</button>
+  <button type="submit" name="trust" value="cancel" class="quiet">Don't start</button>
 </div>
 {{end}}
 
@@ -361,7 +392,7 @@
 {{end}}
 
 {{define "instance-preview"}}
-  <div class="instance-main"><span class="instance-name">{{.DisplayName}}</span>{{if and .Outdated (ne .LinkState "exited") (not .Updatable)}}<span class="instance-outdated" role="img" aria-label="Out of date" title="Running an older Tau build. It can't be restarted from here right now.">⚠︎</span>{{end}}<span class="badge" data-state="{{.Badge}}" title="{{.Label}}">{{if .Unsafe}}<span class="badge-unsafe" role="img" aria-label="Not sandboxed" title="Not sandboxed">⚠︎</span>{{end}}<span class="badge-label">{{.Label}}</span></span></div>
+  <div class="instance-main"><span class="instance-name">{{.DisplayName}}</span>{{if .Node}}<span class="instance-node">{{.Node}}</span>{{end}}{{if and .Outdated (ne .LinkState "exited") (not .Updatable)}}<span class="instance-outdated" role="img" aria-label="Out of date" title="Running an older Tau build. It can't be restarted from here right now.">⚠︎</span>{{end}}<span class="badge" data-state="{{.Badge}}" title="{{.Label}}">{{if .Unsafe}}<span class="badge-unsafe" role="img" aria-label="Not sandboxed" title="Not sandboxed">⚠︎</span>{{end}}<span class="badge-label">{{.Label}}</span></span></div>
   {{if and .Name .SessionName (ne .Name .SessionName)}}<span class="instance-path" title="Session: {{.SessionName}}">{{.SessionName}}</span>{{end}}
   {{if .CWD}}<span class="instance-path" title="{{.CWD}}">{{.CWD}}</span>{{end}}
   {{if .FirstPrompt}}<span class="preview">{{.FirstPrompt}}</span>{{end}}

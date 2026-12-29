@@ -539,6 +539,16 @@ a.instance.selected {
   flex: 0 1 auto;
 }
 
+/* The node an instance runs on, when it isn't this machine. */
+.instance-node {
+  padding: 0 0.4rem;
+  color: var(--text-dim);
+  font-size: 0.78rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  white-space: nowrap;
+}
+
 a.instance .preview,
 .instance .preview {
   margin: 0;
@@ -769,6 +779,11 @@ a.instance[aria-current="page"]::before,
 .start-advanced > summary { cursor: pointer; color: var(--text-dim); }
 .project-dir-advanced > label,
 .start-advanced > label { margin-top: 0.5rem; }
+/* The sync choice only means something for another machine. */
+.start-sync { display: none; flex-direction: column; gap: 0.35rem; margin: 0; padding: 0; border: 0; }
+.start-panel form:has(#start-node:not(:placeholder-shown)) .start-sync { display: flex; }
+.node-trust { display: flex; flex-direction: column; gap: 0.5rem; }
+.node-trust p { margin: 0; }
 
 /* ---------- Forms ---------- */
 

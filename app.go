@@ -245,6 +245,9 @@ type pageView struct {
 	// Start is the project's start-panel worktree data; nil keeps the panel
 	// in its plain single-directory form.
 	Start *startPanelView
+	// Nodes is where the start panel can start an instance; nil offers only
+	// this machine.
+	Nodes []coord.Node
 	// Suggest lets an idle, empty message box ask for a next-prompt guess.
 	Suggest bool
 }
@@ -271,6 +274,7 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 			cards = projectCards(cards, *v.Project)
 		}
 		v.Registry = registryOf(cards, v.ID)
+		v.Nodes = startNodes(ctx, c)
 		if v.ID == "" {
 			return nil
 		}
@@ -1324,6 +1328,11 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 	}
 	if !filepath.IsAbs(cwd) || len(cwd) > maxProjectPath || strings.ContainsRune(cwd, 0) {
 		result(w, "", errors.New("Enter an absolute project path on the Tau host."))
+		return
+	}
+	// The node field is empty for this machine, but its name works too.
+	if node := strings.TrimSpace(r.PostForm.Get("node")); node != "" && node != r.PostForm.Get("local_node") {
+		a.startOnNode(w, r, node, cwd)
 		return
 	}
 	var inst *coord.Instance

@@ -36,6 +36,10 @@ type nameCoordinator struct {
 	inst          coord.Instance
 	noUnsafeStart bool
 	launched      *coord.Instance
+	// nodeStarts records each start that named a node.
+	nodeStarts []coord.Frame
+	// nodes answers list_nodes; nil leaves the operation out.
+	nodes []coord.Node
 }
 
 func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
@@ -44,10 +48,13 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 	if err != nil {
 		return
 	}
-	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch}
+	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch, coord.OperationInstanceNodes, coord.OperationNodeStart}
 	n.mu.Lock()
 	if !n.noUnsafeStart {
 		ops = append(ops, coord.TypeStartUnsafeInstance)
+	}
+	if n.nodes != nil {
+		ops = append(ops, coord.TypeListNodes)
 	}
 	n.mu.Unlock()
 	if link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: ops}) != nil {
@@ -63,11 +70,23 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		switch f.Type {
 		case coord.TypeListInstances, coord.TypeWatchInstances:
 			reply.Instances = []coord.Instance{n.inst}
+		case coord.TypeListNodes:
+			reply.Nodes = n.nodes
 		case coord.TypeStopInstance:
 			n.inst.LinkState = coord.LinkExited
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 		case coord.TypeStartInstance, coord.TypeStartUnsafeInstance:
-			reply.Instance = &coord.Instance{ID: "replacement", Name: f.Name, CWD: f.CWD, SessionID: f.SessionID, Unsafe: f.Type == coord.TypeStartUnsafeInstance}
+			if f.Node != "" {
+				n.nodeStarts = append(n.nodeStarts, f)
+			}
+			if f.Node != "" && f.SessionID == "" && !f.NoSync {
+				reply.Sync = &coord.SyncReport{Roots: []coord.SyncRoot{{Directory: f.CWD, Target: "/home/pi" + f.CWD, Files: 7}}}
+			}
+			if f.Node != "" && f.Trust == "" {
+				reply.Error = &coord.Error{Code: coord.CodeTrustRequired, Message: "untrusted project"}
+				break
+			}
+			reply.Instance = &coord.Instance{ID: "replacement", Name: f.Name, CWD: f.CWD, SessionID: f.SessionID, Node: f.Node, Unsafe: f.Type == coord.TypeStartUnsafeInstance}
 			n.launched = reply.Instance
 		case coord.TypeCommand:
 			var cmd struct {
@@ -178,8 +197,10 @@ func TestInstanceNameLifecycle(t *testing.T) {
 			name          string
 			unsafe        bool
 			noUnsafeStart bool
+			node          string
 		}{
 			{name: "sandboxed"},
+			{name: "on another node", node: "pi"},
 			{name: "unsandboxed", unsafe: true},
 			{name: "daemon cannot start unsandboxed", unsafe: true, noUnsafeStart: true},
 		} {
@@ -187,6 +208,8 @@ func TestInstanceNameLifecycle(t *testing.T) {
 				fake.mu.Lock()
 				original := fake.inst
 				fake.inst.Unsafe = test.unsafe
+				fake.inst.Node = test.node
+				fake.nodeStarts = nil
 				if op == "resume" {
 					fake.inst.LinkState = coord.LinkExited
 				}
@@ -202,7 +225,7 @@ func TestInstanceNameLifecycle(t *testing.T) {
 				})
 				w := request(http.MethodPost, "/worker/worker/lifecycle", url.Values{"op": {op}, "session": {"session"}})
 				fake.mu.Lock()
-				launched, state := fake.launched, fake.inst.LinkState
+				launched, state, nodeStarts := fake.launched, fake.inst.LinkState, fake.nodeStarts
 				fake.mu.Unlock()
 				if test.noUnsafeStart {
 					if w.Code != http.StatusUnprocessableEntity || launched != nil || state != before || !strings.Contains(w.Body.String(), "without the sandbox") {
@@ -221,6 +244,14 @@ func TestInstanceNameLifecycle(t *testing.T) {
 				}
 				if launched.Unsafe != test.unsafe {
 					t.Errorf("replacement unsafe = %t, want %t", launched.Unsafe, test.unsafe)
+				}
+				if launched.Node != test.node {
+					t.Errorf("replacement node = %q, want %q", launched.Node, test.node)
+				}
+				// The worker ran without a trust decision, so it resumes
+				// without one, under the same launch ID.
+				if test.node != "" && (len(nodeStarts) != 2 || nodeStarts[1].Trust != coord.TrustNo || nodeStarts[0].RequestID != nodeStarts[1].RequestID) {
+					t.Errorf("node starts = %+v, want a refused start then the same start with trust %q", nodeStarts, coord.TrustNo)
 				}
 			})
 		}

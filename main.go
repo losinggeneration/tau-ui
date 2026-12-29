@@ -32,6 +32,7 @@ var pages = template.Must(template.New("ui.html").Funcs(controlFuncs).Funcs(temp
 		return "request-" + base64.RawURLEncoding.EncodeToString([]byte(session+"\x00"+id))
 	},
 	"markdown":       renderMarkdown,
+	"nodeOption":     nodeOption,
 	"attachmentCode": renderAttachmentCode,
 	"historyLink": func(id, session, before string) historyView {
 		return historyView{ID: id, Session: session, Before: before}

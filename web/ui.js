@@ -758,6 +758,17 @@ document.addEventListener("htmx:config:request", event => {
   request.body.set("value", name);
 });
 
+// A start on another node can spend minutes syncing the project first.
+document.addEventListener("htmx:before:request", event => {
+  const { sourceElement: source, request } = event.detail.ctx;
+  const form = source?.closest?.(".start-panel form");
+  const body = request?.body;
+  const node = body?.get?.("node")?.trim();
+  if (!form || !node || node === body.get("local_node") || body.get("trust") === "cancel") return;
+  form.querySelector(".notice").textContent = body.get("sync") === "no" || body.get("trust") ?
+    `Starting an instance on ${node}…` : `Syncing ${body.get("cwd")} to ${node} and starting an instance there…`;
+});
+
 document.addEventListener("htmx:before:request", event => {
   const ctx = event.detail.ctx;
   const button = ctx.sourceElement.closest?.(".instance-card form")?.querySelector("[data-busy-label]");

@@ -137,6 +137,23 @@ func savedSessionStartOptions(c *client.CoordinatedClient, target coord.Instance
 	return []client.StartOption{client.Unsafe()}, nil
 }
 
+// startSavedSession resumes target's saved session where target ran. A
+// worker on another node resumes there. If that node asks for a trust
+// decision, the worker ran without one, so it resumes without one: a restart
+// never grants trust.
+func startSavedSession(ctx context.Context, c *client.CoordinatedClient, target coord.Instance, opts []client.StartOption) (*coord.Instance, error) {
+	if target.Node == "" {
+		return c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
+	}
+	start := client.NodeStart{Node: target.Node, Directory: target.CWD, SessionID: target.SessionID, Name: target.Name, RequestID: c.NewStartRequestID()}
+	started, err := c.StartOnNode(ctx, start)
+	if e, ok := errors.AsType[*coord.Error](err); ok && e.Code == coord.CodeTrustRequired {
+		start.Trust = coord.TrustNo
+		started, err = c.StartOnNode(ctx, start)
+	}
+	return started.Instance, err
+}
+
 func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coord.Instance) (*coord.Instance, error) {
 	// Check that the daemon can resume the session before stopping anything.
 	if !restartSupported(c) {
@@ -160,7 +177,7 @@ func restartWorker(ctx context.Context, c *client.CoordinatedClient, target coor
 	if err := waitExit(stopCtx, c, target.ID); err != nil {
 		return nil, fmt.Errorf("Tau accepted the restart, but the worker hasn't exited yet (%v). Session %s was not resumed; check the instance list before opening it.", err, target.SessionID)
 	}
-	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
+	inst, err := startSavedSession(ctx, c, target, opts)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		// Don't wrap: result would replace this with the generic notice.
 		return nil, fmt.Errorf("The worker stopped, but Tau may or may not have resumed session %s. Check the instance list before trying again. Nothing was resent.", target.SessionID)
@@ -206,7 +223,7 @@ func resumeWorker(ctx context.Context, c *client.CoordinatedClient, target coord
 	if err != nil {
 		return nil, fmt.Errorf("%w Nothing was started.", err)
 	}
-	inst, err := c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
+	inst, err := startSavedSession(ctx, c, target, opts)
 	if errors.Is(err, client.ErrOutcomeUnknown) {
 		// Don't wrap: result would replace this with the generic notice.
 		return nil, fmt.Errorf("Tau may or may not have resumed session %s. Check the instance list before trying again.", target.SessionID)

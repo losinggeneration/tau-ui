@@ -1,0 +1,106 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/losinggeneration/tau/rpc/client"
+	"github.com/losinggeneration/tau/rpc/coord"
+)
+
+// nodeStartTimeout covers the sync before a start on another node, which
+// takes as long as copying the project there.
+const nodeStartTimeout = 10 * time.Minute
+
+// startNodes lists where the start panel can start an instance: this machine
+// first, then each configured node. It's nil when there's nowhere else.
+func startNodes(ctx context.Context, c *client.CoordinatedClient) []coord.Node {
+	if !c.CanStartOnNodes() || !c.CanListNodes() {
+		return nil
+	}
+	nodes, err := c.ListNodes(ctx)
+	if err != nil || len(nodes) < 2 {
+		return nil
+	}
+	return nodes
+}
+
+// nodeTrust is the start panel's question when a node won't start an
+// untrusted project without an answer.
+type nodeTrust struct {
+	Node, RequestID string
+	Sync            *coord.SyncReport
+}
+
+// startOnNode starts an instance in cwd on node, syncing cwd there first
+// unless the form asks to use the node's copy. A trust_required refusal
+// asks the person, and their answer resends the start under the same
+// request ID so it can't start a second instance.
+func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd string) {
+	if r.PostForm.Get("unsafe") != "" {
+		result(w, "", errors.New("Run without sandbox only works on this machine."))
+		return
+	}
+	if r.PostForm.Get("trust") == "cancel" {
+		result(w, "Nothing was started.", nil)
+		return
+	}
+	start := client.NodeStart{
+		Node:      node,
+		Directory: cwd,
+		NoSync:    r.PostForm.Get("sync") == "no",
+		RequestID: r.PostForm.Get("request_id"),
+		Trust:     r.PostForm.Get("trust"),
+	}
+	var started client.NodeStarted
+	err := a.rpc(r, nodeStartTimeout, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
+		if start.RequestID == "" {
+			start.RequestID = c.NewStartRequestID()
+		}
+		started, err = c.StartOnNode(ctx, start)
+		return err
+	})
+	if e, ok := errors.AsType[*coord.Error](err); ok && e.Code == coord.CodeTrustRequired {
+		render(w, "node-trust", nodeTrust{Node: node, RequestID: start.RequestID, Sync: started.Sync})
+		return
+	}
+	if err != nil {
+		result(w, "", err)
+		return
+	}
+	w.Header().Set("HX-Redirect", a.startRedirect(started.Instance.ID, cwd, r.PostForm.Get("project")))
+	w.WriteHeader(http.StatusOK)
+}
+
+// nodeOption names n in the start panel's node choice.
+func nodeOption(n coord.Node) string {
+	if n.Local {
+		return n.Name + " (this machine)"
+	}
+	if n.State != coord.NodeConnected {
+		state := strings.ReplaceAll(cmp.Or(n.State, "unknown"), "_", " ")
+		if n.Detail != "" {
+			state += ": " + n.Detail
+		}
+		return n.Name + " - " + state
+	}
+	var facts []string
+	if n.OS != "" {
+		facts = append(facts, n.OS+"/"+n.Arch)
+	}
+	if n.Instances > 0 {
+		facts = append(facts, fmt.Sprintf("%d running", n.Instances))
+	}
+	if !n.Sandbox {
+		facts = append(facts, "no sandbox")
+	}
+	if len(facts) == 0 {
+		return n.Name
+	}
+	return n.Name + " - " + strings.Join(facts, ", ")
+}

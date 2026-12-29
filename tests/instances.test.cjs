@@ -215,3 +215,19 @@ test("a change stream that never opened is tried again, without a message", () =
   assert.equal(swaps[0].swap, "outerHTML");
   assert.equal(swaps[0].text, '<div id="changes" hx-sse:connect="/events" hidden></div>');
 });
+
+test("a start on another node says it's syncing, since that can take minutes", () => {
+  const { fire } = harness();
+  const start = fields => {
+    const notice = { textContent: "" };
+    const form = { closest: selector => selector === ".start-panel form" ? form : null, querySelector: () => notice };
+    fire("htmx:before:request", { ctx: { sourceElement: form, request: { body: new URLSearchParams(fields) } } });
+    return notice.textContent;
+  };
+  assert.equal(start({ cwd: "/work/repo", node: "pi", local_node: "desk" }), "Syncing /work/repo to pi and starting an instance there…");
+  assert.equal(start({ cwd: "/work/repo", node: "pi", sync: "no" }), "Starting an instance on pi…");
+  assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "yes" }), "Starting an instance on pi…");
+  assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "cancel" }), "");
+  assert.equal(start({ cwd: "/work/repo", node: "desk", local_node: "desk" }), "");
+  assert.equal(start({ cwd: "/work/repo", node: "" }), "");
+});
