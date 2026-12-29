@@ -572,7 +572,7 @@ func (a app) controlAction(w http.ResponseWriter, r *http.Request) {
 		name, args, redirect = "new_session", map[string]string{"expected_session_id": v.Session}, true
 	case "resume":
 		// resumeSession picks the worker and builds the command.
-		name, redirect = "resume_session", true
+		name, redirect, timeout = "resume_session", true, resumeTimeout
 	case "pin", "unpin":
 		name, args = action+"_session", map[string]string{"id": value}
 	case "fork":

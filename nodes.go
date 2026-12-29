@@ -13,8 +13,9 @@ import (
 	"github.com/losinggeneration/tau/rpc/coord"
 )
 
-// nodeStartTimeout covers the sync before a start on another node, which
-// takes as long as copying the project there.
+// nodeStartTimeout covers a start on another node: the sync or session
+// copy before it, which takes as long as copying the project or session
+// there, and the worker loading a saved session it resumes.
 const nodeStartTimeout = 10 * time.Minute
 
 // startNodes lists where the start panel can start an instance: this machine

@@ -111,6 +111,18 @@ test("a request reported finished twice doesn't end another card's request", () 
   assert.deepEqual(refreshes, ["instanceListRefresh"]);
 });
 
+test("a resume from the History tab says so until its reply", () => {
+  const { fire } = harness();
+  const button = { textContent: "Resume", dataset: { busyLabel: "Resuming…" } };
+  const form = { querySelector: () => button };
+  const source = { closest: selector => selector === "#controls-body form" ? form : null };
+  const detail = { ctx: { sourceElement: source } };
+  fire("htmx:before:request", detail);
+  assert.equal(button.textContent, "Resuming…");
+  fire("htmx:finally:request", detail);
+  assert.equal(button.textContent, "Resume");
+});
+
 test("a hidden page doesn't fetch the list, and catches up when it's shown", () => {
   const { document, fire, list, refreshes } = harness();
   document.hidden = true;

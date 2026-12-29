@@ -465,6 +465,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 	}
 	if list := request(http.MethodGet, "/instances", true, "", nil).Body.String(); strings.Contains(list, `hx-confirm="Restart`) || !strings.Contains(list, `data-busy-label="Restarting…"`) {
 		t.Error("restart should run without a confirmation dialog and show progress on the card")
+	} else if !strings.Contains(list, `<form method="post" hx-post="/worker/worker/lifecycle" hx-config="timeout:11m">`) {
+		t.Error("restart should wait for the worker to load the session")
 	}
 	if list := request(http.MethodGet, "/instances", true, "", nil).Body.String(); strings.Contains(list, `"#instance-list:drop"`) || !strings.Contains(list, `hx-sync:inherited="closest .instance-card:drop"`) || !strings.Contains(list, `hx-swap:inherited="beforeend"`) {
 		t.Error("card actions should only block other actions on the same card and keep each other's errors")
@@ -767,6 +769,8 @@ func TestHTTPToCoordinator(t *testing.T) {
 		{"/worker/worker/controls?tab=model&session=session", `id="model-filters" hx-preserve`, ""},
 		{"/worker/worker/controls?tab=model&session=session", `aria-pressed="true" data-scope="scoped"`, ""},
 		{"/worker/worker/controls?tab=sessions&session=session", "Older work", ""},
+		{"/worker/worker/controls?tab=sessions&session=session", `hx-post="/worker/worker/controls" hx-config="timeout:11m"`, ""},
+		{"/worker/worker/controls?tab=sessions&session=session", `data-busy-label="Resuming…">Resume</button>`, ""},
 		{"/worker/worker/controls?tab=tools&session=session", "Sign-in needed", ""},
 		{"/worker/worker/controls?tab=tools&session=session", "report plugins yet. Update Tau", ""},
 		{"/worker/worker/controls?tab=model&session=old", "switched sessions", ""},
@@ -1384,7 +1388,10 @@ func TestDoneInstanceCard(t *testing.T) {
 	card := done
 	card.Restart = true
 	got := render(card)
-	for _, want := range []string{`name="op" value="resume"`, `name="session" value="s"`, `data-busy-label="Resuming…"`} {
+	for _, want := range []string{
+		`hx-post="/worker/exited/lifecycle" hx-config="timeout:11m"`,
+		`name="op" value="resume"`, `name="session" value="s"`, `data-busy-label="Resuming…"`,
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Done card is missing %q:\n%s", want, got)
 		}
@@ -1448,6 +1455,8 @@ func TestOutdatedInstanceCard(t *testing.T) {
 			got := out.String()
 			if strings.Contains(got, button) != test.hasButton {
 				t.Errorf("update button = %v, want %v: %s", !test.hasButton, test.hasButton, got)
+			} else if test.hasButton && !strings.Contains(got, `class="instance-update" method="post" hx-post="/worker/worker/lifecycle" hx-config="timeout:11m"`) {
+				t.Error("restart on the current build should wait for the worker to load the session")
 			}
 			if strings.Contains(got, warning) != test.warns {
 				t.Errorf("passive warning = %v, want %v: %s", !test.warns, test.warns, got)

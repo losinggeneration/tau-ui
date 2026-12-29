@@ -14,12 +14,16 @@ import (
 )
 
 const (
-	// lifecycleTimeout bounds the whole request and must stay below the HTTP
-	// server's WriteTimeout so the reply can still be written.
-	lifecycleTimeout = 50 * time.Second
+	// resumeTimeout covers Tau launching a worker for a saved session, or a
+	// worker loading one it switches to. The worker loads the whole session
+	// before it answers, which a large one on a slow machine makes take
+	// minutes; a current Tau gives such a launch the same ten minutes.
+	resumeTimeout = 10 * time.Minute
 	// restartStopBudget covers the session-preserving stop and the wait for
-	// exit; the saved-session launch gets whatever remains.
+	// exit before the saved-session launch.
 	restartStopBudget = 20 * time.Second
+	// stopTimeout bounds a plain stop, whose worker exits within seconds.
+	stopTimeout = 50 * time.Second
 )
 
 // lifecycle stops, restarts, or resumes one worker. No step is retried: a
@@ -34,11 +38,15 @@ func (a app) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	timeout := stopTimeout
+	if op != "stop" {
+		timeout = restartStopBudget + resumeTimeout
+	}
 	// Once a stop is sent, finish the sequence even if the browser goes away,
 	// so a restart isn't abandoned between stop and resume.
 	detached := r.WithContext(context.WithoutCancel(r.Context()))
 	var next *coord.Instance
-	err := a.rpc(detached, lifecycleTimeout, func(ctx context.Context, c *client.CoordinatedClient) error {
+	err := a.rpc(detached, timeout, func(ctx context.Context, c *client.CoordinatedClient) error {
 		if op == "stop" {
 			return stopWorker(ctx, c, id, session)
 		}

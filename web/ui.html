@@ -472,7 +472,7 @@
     {{if eq .LinkState "exited"}}
     <div class="instance instance-exited" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</div>
     {{if and .SessionID .Restart}}
-    <form class="instance-actions" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button">
+    <form class="instance-actions" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-config="timeout:11m" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button">
       <input type="hidden" name="session" value="{{.SessionID}}">
       <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
       <input type="hidden" name="op" value="resume">
@@ -483,7 +483,7 @@
     <a href="/worker/{{.ID}}{{if .Project}}?project={{.Project}}{{end}}" class="instance" {{if .Active}}aria-current="page"{{end}}>{{template "instance-preview" .}}</a>
     {{end}}
     {{if .Updatable}}
-    <form class="instance-update" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Restart it anyway?"{{end}}>
+    <form class="instance-update" method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-config="timeout:11m" hx-sync="closest .instance-card:drop" hx-target="#lifecycle-notice" hx-swap="beforeend" hx-disable="find button" {{if .Running}}hx-confirm="{{.DisplayName}} may have a run in progress. Restart it anyway?"{{end}}>
       <input type="hidden" name="session" value="{{.SessionID}}">
       <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
       <input type="hidden" name="op" value="restart">
@@ -516,7 +516,7 @@
         <button class="quiet" type="submit" aria-label="Stop {{.DisplayName}}" data-busy-label="Stopping…">Stop</button>
       </form>
       {{if .Restart}}
-      <form method="post" hx-post="/worker/{{.ID}}/lifecycle">
+      <form method="post" hx-post="/worker/{{.ID}}/lifecycle" hx-config="timeout:11m">
         <input type="hidden" name="session" value="{{.SessionID}}">
         <input type="hidden" name="active" value="{{if .Active}}{{.ID}}{{end}}">{{if .Project}}<input type="hidden" name="project" value="{{.Project}}">{{end}}
         <input type="hidden" name="op" value="restart">
@@ -852,9 +852,9 @@
 {{end}}
 
 {{define "control-button"}}
-<form hx-post="/worker/{{.View.ID}}/controls" hx-disable="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
+<form hx-post="/worker/{{.View.ID}}/controls"{{if eq .Action "resume"}} hx-config="timeout:11m"{{end}} hx-disable="find button" {{if .Confirm}}hx-confirm="{{.Confirm}}"{{end}}>
   {{template "control-hidden" .View}}<input type="hidden" name="action" value="{{.Action}}"><input type="hidden" name="value" value="{{.Value}}">
-  <button class="{{.Class}}">{{.Label}}</button>
+  <button class="{{.Class}}" {{if eq .Action "resume"}}data-busy-label="Resuming…"{{end}}>{{.Label}}</button>
 </form>
 {{end}}
 
@@ -912,7 +912,7 @@
 {{end}}
 
 {{define "session-copy"}}{{$to := machineName .Place.Node}}
-<form class="session-actions session-copy" hx-post="/start" hx-target="#copy-notice-{{.Session.ID}}" hx-disable="find button" data-busy="Copying the session from {{machineName .Session.Node}} to {{$to}}…">
+<form class="session-actions session-copy" hx-post="/start" hx-config="timeout:11m" hx-target="#copy-notice-{{.Session.ID}}" hx-disable="find button" data-busy="Copying the session from {{machineName .Session.Node}} to {{$to}}…">
   <input type="hidden" name="cwd" value="{{.Place.CWD}}"><input type="hidden" name="session_id" value="{{.Session.ID}}"><input type="hidden" name="session_node" value="{{.Session.Node}}">
   {{with .Place.Node}}<input type="hidden" name="node" value="{{.}}"><input type="hidden" name="sync" value="no">{{if $.Place.Unsafe}}<input type="hidden" name="unsafe" value="1">{{end}}{{end}}
   {{with .Project}}<input type="hidden" name="project" value="{{.}}">{{end}}

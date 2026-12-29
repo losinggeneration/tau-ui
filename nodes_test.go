@@ -220,6 +220,7 @@ func TestHistoryListsEveryMachine(t *testing.T) {
 		"2 messages · copied from pi",
 		`<input type="hidden" name="session_id" value="here"><input type="hidden" name="session_node" value="local">`,
 		`<input type="hidden" name="node" value="pi"><input type="hidden" name="sync" value="no">`,
+		`class="session-actions session-copy" hx-post="/start" hx-config="timeout:11m"`,
 		"Resume on pi</button>",
 		"Couldn&#39;t list the sessions saved on laptop (node laptop is unreachable).",
 	} {

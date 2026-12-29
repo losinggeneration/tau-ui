@@ -892,6 +892,18 @@ document.addEventListener("htmx:finally:request", event => {
   }
 });
 
+// A resume from the History tab waits for the worker to load the session.
+document.addEventListener("htmx:before:request", event => {
+  const button = event.detail.ctx.sourceElement.closest?.("#controls-body form")?.querySelector("[data-busy-label]");
+  if (!button || event.defaultPrevented) return;
+  button.dataset.label = button.textContent;
+  button.textContent = button.dataset.busyLabel;
+});
+document.addEventListener("htmx:finally:request", event => {
+  const button = event.detail.ctx.sourceElement.closest?.("#controls-body form")?.querySelector("[data-busy-label]");
+  if (button?.dataset.label) button.textContent = button.dataset.label;
+});
+
 document.addEventListener("htmx:before:request", event => {
   const ctx = event.detail.ctx;
   const source = ctx.sourceElement;
