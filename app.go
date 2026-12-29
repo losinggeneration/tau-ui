@@ -248,6 +248,8 @@ type pageView struct {
 	// Nodes is where the start panel can start an instance; nil offers only
 	// this machine.
 	Nodes []coord.Node
+	// NodesError says why the start panel couldn't list the nodes.
+	NodesError error
 	// Suggest lets an idle, empty message box ask for a next-prompt guess.
 	Suggest bool
 }
@@ -274,7 +276,7 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 			cards = projectCards(cards, *v.Project)
 		}
 		v.Registry = registryOf(cards, v.ID)
-		v.Nodes = startNodes(ctx, c)
+		v.Nodes, v.NodesError = startNodes(ctx, c)
 		if v.ID == "" {
 			return nil
 		}

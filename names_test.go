@@ -40,6 +40,8 @@ type nameCoordinator struct {
 	nodeStarts []coord.Frame
 	// nodes answers list_nodes; nil leaves the operation out.
 	nodes []coord.Node
+	// nodesErr refuses list_nodes with this message.
+	nodesErr string
 }
 
 func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
@@ -53,7 +55,7 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 	if !n.noUnsafeStart {
 		ops = append(ops, coord.TypeStartUnsafeInstance)
 	}
-	if n.nodes != nil {
+	if n.nodes != nil || n.nodesErr != "" {
 		ops = append(ops, coord.TypeListNodes)
 	}
 	n.mu.Unlock()
@@ -72,6 +74,9 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 			reply.Instances = []coord.Instance{n.inst}
 		case coord.TypeListNodes:
 			reply.Nodes = n.nodes
+			if n.nodesErr != "" {
+				reply.Error = &coord.Error{Code: coord.CodeUnavailable, Message: n.nodesErr}
+			}
 		case coord.TypeStopInstance:
 			n.inst.LinkState = coord.LinkExited
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)

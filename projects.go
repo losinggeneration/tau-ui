@@ -469,7 +469,7 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Registry = registryOf(cards, v.ID)
 		if v.Projects == nil {
-			v.Nodes = startNodes(ctx, c)
+			v.Nodes, v.NodesError = startNodes(ctx, c)
 		}
 		if v.Project != nil {
 			v.Start.selectFor(v.Project.Path, v.Registry.Current.CWD)
@@ -537,7 +537,7 @@ func (a app) showProject(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		v.Registry = registryOf(projectCards(cards, p), "")
-		v.Nodes = startNodes(ctx, c)
+		v.Nodes, v.NodesError = startNodes(ctx, c)
 		return nil
 	})
 	if err != nil {

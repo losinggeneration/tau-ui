@@ -19,15 +19,18 @@ const nodeStartTimeout = 10 * time.Minute
 
 // startNodes lists where the start panel can start an instance: this machine
 // first, then each configured node. It's nil when there's nowhere else.
-func startNodes(ctx context.Context, c *client.CoordinatedClient) []coord.Node {
+func startNodes(ctx context.Context, c *client.CoordinatedClient) ([]coord.Node, error) {
 	if !c.CanStartOnNodes() || !c.CanListNodes() {
-		return nil
+		return nil, nil
 	}
 	nodes, err := c.ListNodes(ctx)
-	if err != nil || len(nodes) < 2 {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("Couldn't list other machines: %w", err)
 	}
-	return nodes
+	if len(nodes) < 2 {
+		return nil, nil
+	}
+	return nodes, nil
 }
 
 // nodeTrust is the start panel's question when a node won't start an

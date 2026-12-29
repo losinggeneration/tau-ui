@@ -319,7 +319,7 @@
 </div>
 {{end}}
 
-{{define "start-node"}}{{if .Nodes}}
+{{define "start-node"}}{{with .NodesError}}<p class="notice error">{{.}}</p>{{end}}{{if .Nodes}}
 {{range .Nodes}}{{if .Local}}
 <label for="start-node">Run on</label>
 <input id="start-node" name="node" list="start-nodes" placeholder="{{nodeOption .}}" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false">

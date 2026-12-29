@@ -82,6 +82,17 @@ func TestStartPanelOffersNodes(t *testing.T) {
 	}
 }
 
+func TestStartPanelSaysWhenNodesFail(t *testing.T) {
+	inst := coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}
+	page := serveFake(t, &nameCoordinator{inst: inst, nodesErr: "node table locked"})(http.MethodGet, "/", nil).Body.String()
+	if strings.Contains(page, `name="node"`) {
+		t.Error("the node choice showed without a node list")
+	}
+	if !strings.Contains(page, "Couldn&#39;t list other machines: unavailable: node table locked") {
+		t.Errorf("start panel doesn't say listing nodes failed:\n%s", page)
+	}
+}
+
 func TestStartOnNodeAsksForTrust(t *testing.T) {
 	fake := &nameCoordinator{inst: coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}, nodes: testNodes}
 	request := serveFake(t, fake)
