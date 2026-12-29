@@ -224,10 +224,9 @@ test("a start on another node says it's syncing, since that can take minutes", (
     fire("htmx:before:request", { ctx: { sourceElement: form, request: { body: new URLSearchParams(fields) } } });
     return notice.textContent;
   };
-  assert.equal(start({ cwd: "/work/repo", node: "pi", local_node: "desk" }), "Syncing /work/repo to pi and starting an instance there…");
+  assert.equal(start({ cwd: "/work/repo", node: "pi" }), "Syncing /work/repo to pi and starting an instance there…");
   assert.equal(start({ cwd: "/work/repo", node: "pi", sync: "no" }), "Starting an instance on pi…");
   assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "yes" }), "Starting an instance on pi…");
   assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "cancel" }), "");
-  assert.equal(start({ cwd: "/work/repo", node: "desk", local_node: "desk" }), "");
   assert.equal(start({ cwd: "/work/repo", node: "" }), "");
 });

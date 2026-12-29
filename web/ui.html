@@ -320,15 +320,19 @@
 {{end}}
 
 {{define "start-node"}}{{with .NodesError}}<p class="notice error">{{.}}</p>{{end}}{{if .Nodes}}
-{{range .Nodes}}{{if .Local}}
 <label for="start-node">Run on</label>
-<input id="start-node" name="node" list="start-nodes" placeholder="{{nodeOption .}}" maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false">
-<input type="hidden" name="local_node" value="{{.Name}}">
-{{end}}{{end}}
-<datalist id="start-nodes">
-  {{range .Nodes}}<option value="{{.Name}}" label="{{nodeOption .}}"></option>
-  {{end}}
-</datalist>
+<div class="node-picker">
+  <input type="hidden" name="node" value="">
+  {{range .Nodes}}{{if .Local}}<button type="button" id="start-node" class="node-picker-button" aria-haspopup="listbox" aria-expanded="false">{{nodeOption .}}</button>{{end}}{{end}}
+  <div class="node-picker-menu" hidden>
+    <input type="search" class="node-picker-search" placeholder="Search machines" aria-label="Search machines" aria-controls="start-node-list" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <ul id="start-node-list" role="listbox" aria-label="Machines">
+      {{range $i, $n := .Nodes}}<li id="start-node-{{$i}}" role="option" data-value="{{if not $n.Local}}{{$n.Name}}{{end}}" tabindex="-1"{{if $n.Local}} aria-selected="true"{{else if ne $n.State "connected"}} aria-disabled="true"{{end}}>{{nodeOption $n}}</li>
+      {{end}}
+    </ul>
+    <p class="node-picker-empty" hidden>No machines match.</p>
+  </div>
+</div>
 <fieldset class="start-sync">
   <legend class="sr-only">Project files on that machine</legend>
   <label><input type="radio" name="sync" value="" checked> Sync the project there first</label>

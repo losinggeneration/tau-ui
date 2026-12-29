@@ -1332,8 +1332,8 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 		result(w, "", errors.New("Enter an absolute project path on the Tau host."))
 		return
 	}
-	// The node field is empty for this machine, but its name works too.
-	if node := strings.TrimSpace(r.PostForm.Get("node")); node != "" && node != r.PostForm.Get("local_node") {
+	// The node field is empty for this machine.
+	if node := r.PostForm.Get("node"); node != "" {
 		a.startOnNode(w, r, node, cwd)
 		return
 	}

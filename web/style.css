@@ -781,7 +781,57 @@ a.instance[aria-current="page"]::before,
 .start-advanced > label { margin-top: 0.5rem; }
 /* The sync choice only means something for another machine. */
 .start-sync { display: none; flex-direction: column; gap: 0.35rem; margin: 0; padding: 0; border: 0; }
-.start-panel form:has(#start-node:not(:placeholder-shown)) .start-sync { display: flex; }
+.start-panel form:has(.node-picker [name="node"]:not([value=""])) .start-sync { display: flex; }
+/* The node picker looks like the other fields and opens a menu with a search box on top. */
+.node-picker { position: relative; }
+.node-picker-button {
+  justify-content: space-between;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font-size: max(1rem, 16px);
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+  background: var(--bg-deep);
+}
+.node-picker-button::after {
+  content: "";
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid var(--text-dim);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-25%) rotate(45deg);
+}
+.node-picker-button[aria-expanded="true"]::after { transform: translateY(25%) rotate(-135deg); }
+.node-picker-button:hover { background: var(--bg-deep); }
+.node-picker-button:active { transform: none; }
+.node-picker-button:focus-visible,
+.node-picker-button[aria-expanded="true"] {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(242, 185, 75, 0.25);
+}
+.node-picker-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  right: 0;
+  padding: 0.4rem;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+.node-picker-search { margin-bottom: 0.3rem; }
+.node-picker [role="listbox"] { max-height: 15rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.node-picker [role="option"] { padding: 0.55rem 0.6rem; border-radius: var(--radius-s); cursor: pointer; overflow-wrap: anywhere; }
+.node-picker [role="option"]:hover,
+.node-picker [role="option"].active { background: var(--accent-soft); }
+.node-picker [role="option"][aria-selected="true"] { color: var(--accent-strong); font-weight: 600; }
+.node-picker [role="option"][aria-disabled="true"] { color: var(--text-faint); background: none; cursor: not-allowed; }
+.node-picker-empty { margin: 0.4rem 0.6rem; color: var(--text-faint); }
 .node-trust { display: flex; flex-direction: column; gap: 0.5rem; }
 .node-trust p { margin: 0; }
 

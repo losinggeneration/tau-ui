@@ -64,11 +64,12 @@ func TestStartPanelOffersNodes(t *testing.T) {
 	inst := coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}
 	page := serveFake(t, &nameCoordinator{inst: inst, nodes: testNodes})(http.MethodGet, "/", nil).Body.String()
 	for _, want := range []string{
-		`<input id="start-node" name="node" list="start-nodes" placeholder="desk (this machine)"`,
-		`<input type="hidden" name="local_node" value="desk">`,
-		`<option value="desk" label="desk (this machine)">`,
-		`<option value="pi" label="pi - linux/arm64, 2 running">`,
-		`<option value="laptop" label="laptop - unreachable: no route to host">`,
+		`<input type="hidden" name="node" value="">`,
+		`<button type="button" id="start-node" class="node-picker-button" aria-haspopup="listbox" aria-expanded="false">desk (this machine)</button>`,
+		`<input type="search" class="node-picker-search"`,
+		`<li id="start-node-0" role="option" data-value="" tabindex="-1" aria-selected="true">desk (this machine)</li>`,
+		`<li id="start-node-1" role="option" data-value="pi" tabindex="-1">pi - linux/arm64, 2 running</li>`,
+		`<li id="start-node-2" role="option" data-value="laptop" tabindex="-1" aria-disabled="true">laptop - unreachable: no route to host</li>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("start panel lacks %s:\n%s", want, page)
@@ -154,12 +155,12 @@ func TestInstanceCardNamesItsNode(t *testing.T) {
 	}
 }
 
-func TestStartOnLocalNodeByName(t *testing.T) {
+func TestStartWithoutNodeStaysHere(t *testing.T) {
 	fake := &nameCoordinator{inst: coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}, nodes: testNodes}
-	w := serveFake(t, fake)(http.MethodPost, "/start", url.Values{"cwd": {"/work/repo"}, "node": {" desk "}, "local_node": {"desk"}})
+	w := serveFake(t, fake)(http.MethodPost, "/start", url.Values{"cwd": {"/work/repo"}, "node": {""}})
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if got := w.Header().Get("HX-Redirect"); got != "/worker/replacement" || len(fake.nodeStarts) != 0 || fake.launched == nil {
-		t.Errorf("start naming this machine = %q %s, node starts %+v", got, w.Body, fake.nodeStarts)
+		t.Errorf("start on this machine = %q %s, node starts %+v", got, w.Body, fake.nodeStarts)
 	}
 }

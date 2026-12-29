@@ -758,13 +758,113 @@ document.addEventListener("htmx:config:request", event => {
   request.body.set("value", name);
 });
 
+// The node picker is a dropdown whose menu starts with a search box. Its
+// hidden input carries the choice, empty for this machine.
+function nodeMatch(label, query) {
+  const want = query.toLowerCase().replace(/\s+/g, "");
+  let at = 0;
+  for (const ch of label.toLowerCase()) if (ch === want[at]) at++;
+  return at === want.length;
+}
+const nodeChoices = picker => [...picker.querySelectorAll('[role="option"]:not([hidden]):not([aria-disabled="true"])')];
+function activateNode(picker, option) {
+  picker.querySelector('[role="option"].active')?.classList.remove("active");
+  option?.classList.add("active");
+  option?.scrollIntoView({ block: "nearest" });
+  picker.querySelector(".node-picker-search").setAttribute("aria-activedescendant", option?.id ?? "");
+}
+function filterNodes(picker) {
+  const query = picker.querySelector(".node-picker-search").value;
+  let shown = 0;
+  for (const option of picker.querySelectorAll('[role="option"]')) {
+    option.hidden = !nodeMatch(option.textContent, query);
+    if (!option.hidden) shown++;
+  }
+  picker.querySelector(".node-picker-empty").hidden = shown > 0;
+  const selected = picker.querySelector('[role="option"][aria-selected="true"]:not([hidden])');
+  activateNode(picker, query ? nodeChoices(picker)[0] : selected ?? nodeChoices(picker)[0]);
+}
+function openNodePicker(picker, text = "") {
+  const search = picker.querySelector(".node-picker-search");
+  picker.querySelector(".node-picker-menu").hidden = false;
+  picker.querySelector(".node-picker-button").setAttribute("aria-expanded", "true");
+  search.value = text;
+  filterNodes(picker);
+  search.focus();
+}
+function closeNodePicker(picker, refocus) {
+  const button = picker.querySelector(".node-picker-button");
+  picker.querySelector(".node-picker-menu").hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  if (refocus) button.focus();
+}
+function chooseNode(option) {
+  const picker = option.closest(".node-picker");
+  picker.querySelector('[name="node"]').value = option.dataset.value;
+  picker.querySelector(".node-picker-button").textContent = option.textContent;
+  for (const other of picker.querySelectorAll('[role="option"]')) other.setAttribute("aria-selected", String(other === option));
+  closeNodePicker(picker, true);
+}
+document.addEventListener("click", event => {
+  const button = event.target.closest?.(".node-picker-button");
+  const option = event.target.closest?.('.node-picker [role="option"]');
+  if (button) {
+    const picker = button.closest(".node-picker");
+    if (button.getAttribute("aria-expanded") === "true") closeNodePicker(picker, true);
+    else openNodePicker(picker);
+  } else if (option && option.getAttribute("aria-disabled") !== "true") chooseNode(option);
+});
+document.addEventListener("pointerdown", event => {
+  for (const menu of document.querySelectorAll(".node-picker-menu:not([hidden])")) {
+    const picker = menu.closest(".node-picker");
+    if (!picker.contains(event.target)) closeNodePicker(picker);
+  }
+});
+// Tabbing out closes it. A click elsewhere is pointerdown's job, since
+// Safari doesn't focus buttons on click.
+document.addEventListener("focusout", event => {
+  const picker = event.target.closest?.(".node-picker");
+  if (picker && event.relatedTarget && !picker.contains(event.relatedTarget)) closeNodePicker(picker);
+});
+document.addEventListener("input", event => {
+  if (event.target.matches?.(".node-picker-search")) filterNodes(event.target.closest(".node-picker"));
+});
+document.addEventListener("keydown", event => {
+  const picker = event.target.closest?.(".node-picker");
+  if (!picker) return;
+  const open = !picker.querySelector(".node-picker-menu").hidden;
+  if (!open) {
+    // Like a select: arrows open it, and typing opens it already searching.
+    const typed = event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp" || typed) {
+      event.preventDefault();
+      openNodePicker(picker, typed ? event.key : "");
+    }
+    return;
+  }
+  const choices = nodeChoices(picker);
+  const at = choices.indexOf(picker.querySelector('[role="option"].active'));
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    activateNode(picker, choices[at < 0 ? (step > 0 ? 0 : choices.length - 1) : (at + step + choices.length) % choices.length]);
+  } else if (event.key === "Enter") {
+    // Enter picks a machine; it doesn't submit the start form.
+    event.preventDefault();
+    if (choices[at]) chooseNode(choices[at]);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    closeNodePicker(picker, true);
+  }
+});
+
 // A start on another node can spend minutes syncing the project first.
 document.addEventListener("htmx:before:request", event => {
   const { sourceElement: source, request } = event.detail.ctx;
   const form = source?.closest?.(".start-panel form");
   const body = request?.body;
   const node = body?.get?.("node")?.trim();
-  if (!form || !node || node === body.get("local_node") || body.get("trust") === "cancel") return;
+  if (!form || !node || body.get("trust") === "cancel") return;
   form.querySelector(".notice").textContent = body.get("sync") === "no" || body.get("trust") ?
     `Starting an instance on ${node}…` : `Syncing ${body.get("cwd")} to ${node} and starting an instance there…`;
 });
