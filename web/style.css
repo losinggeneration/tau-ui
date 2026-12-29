@@ -2832,6 +2832,8 @@ input.switch[type="checkbox"]:checked::after { transform: translateX(1.2rem); ba
   gap: 0.4rem;
   padding: 0 0.8rem 0.7rem;
 }
+.session-copy .hint, .session-copy .notice { flex-basis: 100%; margin: 0; }
+.row-title .instance-node { margin-left: 0.4rem; }
 
 /* Scroll the command list with a drag. */
 .command-palette { touch-action: pan-y; }

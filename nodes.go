@@ -38,12 +38,17 @@ func startNodes(ctx context.Context, c *client.CoordinatedClient) ([]coord.Node,
 type nodeTrust struct {
 	Node, RequestID string
 	Sync            *coord.SyncReport
+	// Copy is the session a start from another machine's session copied,
+	// which the answer resumes instead of copying again.
+	Copy string
 }
 
 // startOnNode starts an instance in cwd on node, syncing cwd there first
-// unless the form asks to use the node's copy. A trust_required refusal
-// asks the person, and their answer resends the start under the same
-// request ID so it can't start a second instance.
+// unless the form asks to use the node's copy. With session_id and
+// session_node, it resumes a copy of that machine's saved session, and node
+// may be empty for this machine. A trust_required refusal asks the person,
+// and their answer resends the start under the same request ID so it can't
+// start a second instance.
 func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd string) {
 	if r.PostForm.Get("trust") == "cancel" {
 		result(w, "Nothing was started.", nil)
@@ -56,6 +61,12 @@ func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd strin
 		RequestID: r.PostForm.Get("request_id"),
 		Trust:     r.PostForm.Get("trust"),
 		Unsafe:    r.PostForm.Get("unsafe") != "",
+
+		SessionID:   r.PostForm.Get("session_id"),
+		SessionNode: r.PostForm.Get("session_node"),
+	}
+	if copied := r.PostForm.Get("copy"); copied != "" {
+		start.SessionID, start.SessionNode = copied, ""
 	}
 	var started client.NodeStarted
 	err := a.rpc(r, nodeStartTimeout, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
@@ -66,7 +77,11 @@ func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd strin
 		return err
 	})
 	if e, ok := errors.AsType[*coord.Error](err); ok && e.Code == coord.CodeTrustRequired {
-		render(w, "node-trust", nodeTrust{Node: node, RequestID: start.RequestID, Sync: started.Sync})
+		trust := nodeTrust{Node: node, RequestID: start.RequestID, Sync: started.Sync}
+		if started.Pull != nil {
+			trust.Copy = started.Pull.Copy
+		}
+		render(w, "node-trust", trust)
 		return
 	}
 	if err != nil {

@@ -189,3 +189,87 @@ func TestStartWithoutNodeStaysHere(t *testing.T) {
 		t.Errorf("start on this machine = %q %s, node starts %+v", got, w.Body, fake.nodeStarts)
 	}
 }
+
+// nodeSessions is a project with one session on pi, where the instance
+// runs, and one on the Tau host. laptop couldn't be listed.
+func nodeSessions() *nameCoordinator {
+	return &nameCoordinator{
+		inst:  coord.Instance{ID: "worker", CWD: "/work/repo", Node: "pi", SessionID: "session", LinkState: coord.LinkConnected},
+		nodes: testNodes,
+		allSessions: []coord.SessionSummary{
+			{ID: "session", Name: "On pi", Node: "pi", LastModified: "2026-12-29T10:00:00Z", MessageCount: 4},
+			{ID: "here", Name: "Desk work", Node: coord.LocalNodeName, LastModified: "2026-12-29T09:00:00Z", MessageCount: 9},
+			{ID: "back", Name: "Brought back", Node: coord.LocalNodeName, ParentNode: "pi", LastModified: "2026-12-29T08:00:00Z", MessageCount: 2},
+		},
+		sources: []coord.SessionSource{{Node: coord.LocalNodeName}, {Node: "pi"}, {Node: "laptop", Error: &coord.Error{Code: coord.CodeUnavailable, Message: "node laptop is unreachable"}}},
+	}
+}
+
+func TestHistoryListsEveryMachine(t *testing.T) {
+	body := serveFake(t, nodeSessions())(http.MethodGet, "/worker/worker/controls?tab=sessions&session=session", nil).Body.String()
+	for _, want := range []string{
+		// Every row names its machine, the instance's own too.
+		`On pi<span class="instance-node" title="Saved on pi">pi</span>`,
+		`Desk work<span class="instance-node" title="Saved on the Tau host">Tau host</span>`,
+		"2 messages · copied from pi",
+		`<input type="hidden" name="session_id" value="here"><input type="hidden" name="session_node" value="local">`,
+		`<input type="hidden" name="node" value="pi"><input type="hidden" name="sync" value="no">`,
+		"Resume on pi</button>",
+		"Couldn&#39;t list the sessions saved on laptop (node laptop is unreachable).",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("History tab lacks %s:\n%s", want, body)
+		}
+	}
+	// Only pi's own session is resumed and pinned by this worker; the
+	// Tau host's two are copied here instead.
+	if strings.Count(body, `name="action" value="pin"`) != 1 || strings.Count(body, "Resume on pi</button>") != 2 {
+		t.Errorf("History tab offers the wrong action on a row:\n%s", body)
+	}
+}
+
+func TestResumeCopyOnNodeAsksForTrust(t *testing.T) {
+	fake := nodeSessions()
+	request := serveFake(t, fake)
+	start := url.Values{"cwd": {"/work/repo"}, "node": {"pi"}, "sync": {"no"}, "session_id": {"here"}, "session_node": {coord.LocalNodeName}}
+	w := request(http.MethodPost, "/start", start)
+	body := w.Body.String()
+	id := regexp.MustCompile(`name="request_id" value="([^"]+)"`).FindStringSubmatch(body)
+	if id == nil || !strings.Contains(body, `<input type="hidden" name="copy" value="copy-of-here">`) {
+		t.Fatalf("first copy start = %d: %s", w.Code, body)
+	}
+	// The answer resubmits the whole form with what the prompt added.
+	start.Set("request_id", id[1])
+	start.Set("copy", "copy-of-here")
+	start.Set("trust", coord.TrustYes)
+	if got := request(http.MethodPost, "/start", start).Header().Get("HX-Redirect"); got != "/worker/replacement" {
+		t.Fatalf("trusted copy start redirect = %q", got)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.nodeStarts) != 2 {
+		t.Fatalf("node starts = %+v", fake.nodeStarts)
+	}
+	first, second := fake.nodeStarts[0], fake.nodeStarts[1]
+	if first.SessionID != "here" || first.SessionNode != coord.LocalNodeName || !first.NoSync {
+		t.Errorf("first start = %+v, want a copy of the Tau host's session", first)
+	}
+	// Copying again would make a second copy.
+	if second.SessionID != "copy-of-here" || second.SessionNode != "" || second.RequestID != first.RequestID || second.Trust != coord.TrustYes {
+		t.Errorf("trusted start = %+v, want the copy resumed under the same request", second)
+	}
+}
+
+func TestResumeCopyOnTauHost(t *testing.T) {
+	fake := nodeSessions()
+	fake.inst.Node = ""
+	start := url.Values{"cwd": {"/work/repo"}, "session_id": {"session"}, "session_node": {"pi"}}
+	if w := serveFake(t, fake)(http.MethodPost, "/start", start); w.Header().Get("HX-Redirect") != "/worker/replacement" {
+		t.Fatalf("copy to the Tau host = %d %s", w.Code, w.Body)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.nodeStarts) != 1 || fake.nodeStarts[0].Node != "" || fake.nodeStarts[0].SessionNode != "pi" || fake.launched == nil {
+		t.Errorf("node starts = %+v, want pi's session copied here", fake.nodeStarts)
+	}
+}

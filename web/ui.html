@@ -344,7 +344,7 @@
 <div class="node-trust">
   {{with .Sync}}<p>Synced {{range $i, $r := .Roots}}{{if $i}}, {{end}}{{$r.Files}} files to {{$r.Target}}{{end}}.</p>{{end}}
   <p><strong>Trust this project on {{.Node}}?</strong> It holds project settings or extensions that {{.Node}} hasn't been told to trust.</p>
-  <input type="hidden" name="request_id" value="{{.RequestID}}">
+  <input type="hidden" name="request_id" value="{{.RequestID}}">{{with .Copy}}<input type="hidden" name="copy" value="{{.}}">{{end}}
   <button type="submit" name="trust" value="yes" class="primary">Trust on {{.Node}} and start</button>
   <button type="submit" name="trust" value="no">Start without project resources</button>
   <button type="submit" name="trust" value="cancel" class="quiet">Don't start</button>
@@ -828,20 +828,33 @@
 {{define "controls-sessions"}}
 <div data-panel="sessions">
 <input type="search" class="search" data-filter-list="#session-list" placeholder="Search saved sessions" aria-label="Search saved sessions">
+{{with .SessionsNote}}<p class="hint">{{.}}</p>{{end}}
 <ul id="session-list" class="card-list">
   {{range .Sessions}}
   <li class="session-row" id="saved-{{.ID}}">
     <details>
-      <summary><span><span class="row-title">{{if .Pinned}}📌 {{end}}{{or .Name "Untitled session"}}</span><span class="row-hint">{{.When}} · {{.MessageCount}} messages{{if eq .ID $.State.SessionID}} · current{{end}}</span></span><span class="chevron" aria-hidden="true"></span></summary>
+      <summary><span><span class="row-title">{{if .Pinned}}📌 {{end}}{{or .Name "Untitled session"}}{{with .Node}}<span class="instance-node" title="Saved on {{machineName .}}">{{nodeLabel .}}</span>{{end}}</span><span class="row-hint">{{.When}} · {{.MessageCount}} messages{{with .From}} · copied from {{machineName .}}{{end}}{{if eq .ID $.State.SessionID}} · current{{end}}</span></span><span class="chevron" aria-hidden="true"></span></summary>
+      {{if .Away}}{{template "session-copy" (sessionCopy $ .)}}{{else}}
       <div class="session-actions">
         {{if ne .ID $.State.SessionID}}{{template "control-button" (controlButton $ "resume" .ID "Resume" "")}}{{end}}
         {{if .Pinned}}{{template "control-button" (controlButton $ "unpin" .ID "Unpin" "")}}{{else}}{{template "control-button" (controlButton $ "pin" .ID "Pin" "")}}{{end}}
-      </div>
+      </div>{{end}}
     </details>
   </li>
   {{else}}<p class="hint">No saved sessions.</p>{{end}}
 </ul>
 </div>
+{{end}}
+
+{{define "session-copy"}}{{$to := machineName .Place.Node}}
+<form class="session-actions session-copy" hx-post="/start" hx-target="#copy-notice-{{.Session.ID}}" hx-disable="find button" data-busy="Copying the session from {{machineName .Session.Node}} to {{$to}}…">
+  <input type="hidden" name="cwd" value="{{.Place.CWD}}"><input type="hidden" name="session_id" value="{{.Session.ID}}"><input type="hidden" name="session_node" value="{{.Session.Node}}">
+  {{with .Place.Node}}<input type="hidden" name="node" value="{{.}}"><input type="hidden" name="sync" value="no">{{if $.Place.Unsafe}}<input type="hidden" name="unsafe" value="1">{{end}}{{end}}
+  {{with .Project}}<input type="hidden" name="project" value="{{.}}">{{end}}
+  <button type="submit">Resume on {{$to}}</button>
+  <p class="hint">Copies the session to {{$to}} and starts an instance there. The original stays on {{machineName .Session.Node}}.</p>
+  <div id="copy-notice-{{.Session.ID}}" class="notice" role="status"></div>
+</form>
 {{end}}
 
 {{define "controls-tools"}}

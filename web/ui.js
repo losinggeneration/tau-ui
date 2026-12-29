@@ -858,15 +858,16 @@ document.addEventListener("keydown", event => {
   }
 });
 
-// A start on another node can spend minutes syncing the project first.
+// A start on another node can spend minutes syncing the project or copying
+// a session first.
 document.addEventListener("htmx:before:request", event => {
   const { sourceElement: source, request } = event.detail.ctx;
-  const form = source?.closest?.(".start-panel form");
+  const form = source?.closest?.(".start-panel form, form.session-copy");
   const body = request?.body;
   const node = body?.get?.("node")?.trim();
-  if (!form || !node || body.get("trust") === "cancel") return;
-  form.querySelector(".notice").textContent = body.get("sync") === "no" || body.get("trust") ?
-    `Starting an instance on ${node}…` : `Syncing ${body.get("cwd")} to ${node} and starting an instance there…`;
+  if (!form || !(node || form.dataset.busy) || body.get("trust") === "cancel") return;
+  form.querySelector(".notice").textContent = form.dataset.busy || (body.get("sync") === "no" || body.get("trust") ?
+    `Starting an instance on ${node}…` : `Syncing ${body.get("cwd")} to ${node} and starting an instance there…`);
 });
 
 document.addEventListener("htmx:before:request", event => {

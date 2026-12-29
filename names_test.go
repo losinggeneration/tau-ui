@@ -56,6 +56,10 @@ type nameCoordinator struct {
 	otherProject bool
 	// resumes records each resume_session as "id expected_session_id".
 	resumes []string
+	// allSessions answers list_sessions with all_nodes, with sources; nil
+	// leaves node_sessions out.
+	allSessions []coord.SessionSummary
+	sources     []coord.SessionSource
 }
 
 func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
@@ -78,6 +82,9 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 	if n.projects != nil {
 		ops = append(ops, coord.TypeLocateSession)
 	}
+	if n.allSessions != nil {
+		ops = append(ops, coord.TypeListSessions, coord.OperationNodeSessions)
+	}
 	n.mu.Unlock()
 	if link.Send(coord.Frame{Type: coord.TypeWelcome, Version: coord.Version, Role: coord.RoleClient, ClientID: hello.ClientID, Operations: ops}) != nil {
 		return
@@ -94,6 +101,11 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 			reply.Instances = append([]coord.Instance{n.inst}, n.others...)
 		case coord.TypeLocateSession:
 			reply.SessionID, reply.CWD = f.SessionID, n.projects[f.SessionID]
+		case coord.TypeListSessions:
+			if !f.AllNodes || f.CWD != n.inst.CWD {
+				t.Errorf("list_sessions = %+v, want all_nodes for %s", f, n.inst.CWD)
+			}
+			reply.Sessions, reply.SessionSources = n.allSessions, n.sources
 		case coord.TypeListNodes:
 			reply.Nodes = n.nodes
 			if n.nodesErr != "" {
@@ -108,8 +120,11 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 			n.inst.LinkState = coord.LinkExited
 			reply.Result = json.RawMessage(`{"type":"response","ok":true}`)
 		case coord.TypeStartInstance, coord.TypeStartUnsafeInstance:
-			if f.Node != "" {
+			if f.Node != "" || f.SessionNode != "" {
 				n.nodeStarts = append(n.nodeStarts, f)
+			}
+			if f.SessionNode != "" {
+				reply.Pull = &coord.SessionPull{From: f.SessionNode, Session: f.SessionID, Copy: "copy-of-" + f.SessionID}
 			}
 			if f.Node != "" && f.SessionID == "" && !f.NoSync {
 				reply.Sync = &coord.SyncReport{Roots: []coord.SyncRoot{{Directory: f.CWD, Target: "/home/pi" + f.CWD, Files: 7}}}
@@ -123,6 +138,9 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 				break
 			}
 			reply.Instance = &coord.Instance{ID: "replacement", Name: f.Name, CWD: f.CWD, SessionID: f.SessionID, Node: f.Node, Unsafe: f.Type == coord.TypeStartUnsafeInstance}
+			if reply.Pull != nil {
+				reply.Instance.SessionID = reply.Pull.Copy
+			}
 			n.launched = reply.Instance
 		case coord.TypeCommand:
 			var cmd struct {

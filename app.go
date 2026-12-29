@@ -1327,8 +1327,9 @@ func (a app) start(w http.ResponseWriter, r *http.Request) {
 	if !filepath.IsAbs(cwd) {
 		cwd = strings.TrimSpace(cwd)
 	}
-	// The node field is empty for this machine.
-	if node := r.PostForm.Get("node"); node != "" {
+	// The node field is empty for this machine, where only Tau can copy a
+	// session saved on another machine.
+	if node := r.PostForm.Get("node"); node != "" || r.PostForm.Get("session_node") != "" {
 		a.startOnNode(w, r, node, cwd)
 		return
 	}

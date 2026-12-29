@@ -70,6 +70,26 @@ type savedSession struct {
 	LastModified string `json:"last_modified"`
 	MessageCount int    `json:"message_count"`
 	Pinned       bool   `json:"pinned"`
+	// Node is the machine the session is saved on, as Tau names it, when
+	// Tau lists every machine's. Away marks one that isn't the instance's
+	// own, which resuming copies there first. From is the machine a copied
+	// session came from.
+	Node, From string `json:"-"`
+	Away       bool   `json:"-"`
+}
+
+// machineName names a machine Tau calls name: coord.LocalNodeName is the
+// machine Tau UI talks to.
+func machineName(name string) string {
+	if name == "" || name == coord.LocalNodeName {
+		return "the Tau host"
+	}
+	return name
+}
+
+// nodeLabel is machineName for a badge.
+func nodeLabel(name string) string {
+	return strings.TrimPrefix(machineName(name), "the ")
 }
 
 func (s savedSession) When() string {
@@ -137,8 +157,11 @@ type controlsView struct {
 	Levels         []string
 	HasScope       bool
 	ThinkingUnsure bool
-	// History tab.
-	Sessions []savedSession
+	// History tab. Place is the instance, for where a session saved on
+	// another machine resumes. A note names the machines Tau couldn't list.
+	Sessions     []savedSession
+	Place        coord.Instance
+	SessionsNote string
 	// Tools tab. A note says why Tau listed no MCP servers or plugins.
 	MCP                 []mcpServer
 	Plugins             []pluginEntry
@@ -285,13 +308,9 @@ func loadControls(ctx context.Context, c *client.CoordinatedClient, v *controlsV
 	case "model":
 		return loadModels(ctx, c, v)
 	case "sessions":
-		var list struct {
-			Sessions []savedSession `json:"sessions"`
-		}
-		if err := call(ctx, c, v.ID, "list_sessions", map[string]int{"limit": 50}, &list); err != nil {
+		if err := loadSessions(ctx, c, v); err != nil {
 			return err
 		}
-		v.Sessions = list.Sessions
 		slices.SortStableFunc(v.Sessions, func(a, b savedSession) int {
 			if a.Pinned != b.Pinned {
 				if a.Pinned {
@@ -339,6 +358,52 @@ func loadControls(ctx context.Context, c *client.CoordinatedClient, v *controlsV
 		if i := slices.IndexFunc(items, func(i coord.Instance) bool { return i.ID == v.ID }); i >= 0 {
 			v.InstanceName = items[i].Name
 		}
+	}
+	return nil
+}
+
+// sessionsTimeout covers Tau asking every node for its sessions, which
+// waits up to ten seconds for a node that doesn't answer.
+const sessionsTimeout = 15 * time.Second
+
+// loadSessions lists the sessions saved for the instance's project. A
+// coordinator that can lists them on every machine, labeling the ones saved
+// on another machine than the instance's; an older one lists the worker's.
+func loadSessions(ctx context.Context, c *client.CoordinatedClient, v *controlsView) error {
+	if !c.CanListAllSessions() {
+		var list struct {
+			Sessions []savedSession `json:"sessions"`
+		}
+		err := call(ctx, c, v.ID, "list_sessions", map[string]int{"limit": 50}, &list)
+		v.Sessions = list.Sessions
+		return err
+	}
+	inst, err := lifecycleTarget(ctx, c, v.ID)
+	if err != nil {
+		return err
+	}
+	// Project paths match on every node, so the instance's directory names
+	// the project wherever it runs.
+	all, err := c.ListAllSessions(ctx, inst.CWD)
+	if err != nil {
+		return err
+	}
+	v.Place = inst
+	own := cmp.Or(inst.Node, coord.LocalNodeName)
+	for _, s := range all.Sessions {
+		v.Sessions = append(v.Sessions, savedSession{
+			ID: s.ID, Name: s.Name, LastModified: s.LastModified, MessageCount: s.MessageCount, Pinned: s.Pinned,
+			Node: s.Node, From: s.ParentNode, Away: s.Node != own,
+		})
+	}
+	var missing []string
+	for _, src := range all.Sources {
+		if src.Error != nil {
+			missing = append(missing, fmt.Sprintf("%s (%s)", machineName(src.Node), cmp.Or(src.Error.Message, src.Error.Code)))
+		}
+	}
+	if len(missing) > 0 {
+		v.SessionsNote = "Couldn't list the sessions saved on " + strings.Join(missing, ", ") + "."
 	}
 	return nil
 }
@@ -404,7 +469,11 @@ func (v controlsView) NoThinking() bool {
 func (a app) controls(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	v := controlsView{ID: r.PathValue("id"), Session: q.Get("session"), Tab: q.Get("tab"), Project: q.Get("project")}
-	err := a.rpc(r, 8*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
+	timeout := 8 * time.Second
+	if v.Tab == "sessions" {
+		timeout = sessionsTimeout
+	}
+	err := a.rpc(r, timeout, func(ctx context.Context, c *client.CoordinatedClient) error {
 		return loadControls(ctx, c, &v)
 	})
 	if err != nil {
@@ -708,6 +777,14 @@ var controlFuncs = map[string]any{
 	},
 	"pickMore": func(v controlsView, before, label string) pickMoreView {
 		return pickMoreView{v, before, label}
+	},
+	// sessionCopy resumes s, saved on another machine, where v's instance runs.
+	"sessionCopy": func(v controlsView, s savedSession) any {
+		return struct {
+			Session savedSession
+			Place   coord.Instance
+			Project string
+		}{s, v.Place, v.Project}
 	},
 	"mcpStatus": func(status string) string {
 		return map[string]string{

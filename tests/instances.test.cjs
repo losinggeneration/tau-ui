@@ -218,9 +218,10 @@ test("a change stream that never opened is tried again, without a message", () =
 
 test("a start on another node says it's syncing, since that can take minutes", () => {
   const { fire } = harness();
-  const start = fields => {
+  const start = (fields, dataset = {}) => {
     const notice = { textContent: "" };
-    const form = { closest: selector => selector === ".start-panel form" ? form : null, querySelector: () => notice };
+    const kind = dataset.busy ? "form.session-copy" : ".start-panel form";
+    const form = { closest: selector => selector.split(", ").includes(kind) ? form : null, querySelector: () => notice, dataset };
     fire("htmx:before:request", { ctx: { sourceElement: form, request: { body: new URLSearchParams(fields) } } });
     return notice.textContent;
   };
@@ -229,4 +230,8 @@ test("a start on another node says it's syncing, since that can take minutes", (
   assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "yes" }), "Starting an instance on pi…");
   assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "cancel" }), "");
   assert.equal(start({ cwd: "/work/repo", node: "" }), "");
+  // A History row copies a session, to this machine too, and says so.
+  const busy = "Copying the session from pi to the Tau host…";
+  assert.equal(start({ cwd: "/work/repo", session_node: "pi" }, { busy }), busy);
+  assert.equal(start({ cwd: "/work/repo", node: "pi", trust: "cancel" }, { busy }), "");
 });

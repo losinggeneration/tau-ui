@@ -33,6 +33,8 @@ var pages = template.Must(template.New("ui.html").Funcs(controlFuncs).Funcs(temp
 	},
 	"markdown":       renderMarkdown,
 	"nodeOption":     nodeOption,
+	"machineName":    machineName,
+	"nodeLabel":      nodeLabel,
 	"attachmentCode": renderAttachmentCode,
 	"historyLink": func(id, session, before string) historyView {
 		return historyView{ID: id, Session: session, Before: before}

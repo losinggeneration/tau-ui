@@ -4,6 +4,7 @@ go 1.26.6
 
 require (
 	github.com/alecthomas/chroma/v2 v2.27.0
+	github.com/losinggeneration/tau v0.0.0-20261229130031-1ea8d5ba55c3
 	github.com/yuin/goldmark v1.8.5
 )
 
@@ -64,7 +65,6 @@ require (
 	github.com/kevinburke/ssh_config v1.2.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
 	github.com/losinggeneration/claude-agent-sdk-go v0.0.0-20260913031048-005b7bd4027c // indirect
-	github.com/losinggeneration/tau v0.0.0-20261202061031-11999db1fbbd // indirect
 	github.com/mattn/go-colorable v0.1.4 // indirect
 	github.com/mattn/go-isatty v0.0.10 // indirect
 	github.com/mitchellh/go-testing-interface v0.0.0-20171004221916-a61a99592b77 // indirect
@@ -91,7 +91,7 @@ require (
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genai v1.54.0 // indirect
