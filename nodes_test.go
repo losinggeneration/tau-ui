@@ -130,13 +130,27 @@ func TestStartOnNodeAsksForTrust(t *testing.T) {
 	}
 }
 
-func TestStartOnNodeRefusesUnsandboxed(t *testing.T) {
+func TestStartOnNodeUnsandboxed(t *testing.T) {
 	fake := &nameCoordinator{inst: coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}, nodes: testNodes}
+	start := url.Values{"cwd": {"/work/repo"}, "node": {"pi"}, "unsafe": {"1"}, "trust": {coord.TrustYes}}
+	w := serveFake(t, fake)(http.MethodPost, "/start", start)
+	if got := w.Header().Get("HX-Redirect"); got != "/worker/replacement" {
+		t.Fatalf("unsandboxed start on a node redirect = %q: %d %s", got, w.Code, w.Body)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if len(fake.nodeStarts) != 1 || fake.nodeStarts[0].Type != coord.TypeStartUnsafeInstance {
+		t.Errorf("node starts = %+v, want one %s", fake.nodeStarts, coord.TypeStartUnsafeInstance)
+	}
+}
+
+func TestStartOnNodeUnsandboxedRefusedByTau(t *testing.T) {
+	fake := &nameCoordinator{inst: coord.Instance{ID: "worker", CWD: "/work/repo", LinkState: coord.LinkConnected}, nodes: testNodes, noUnsafeStart: true}
 	w := serveFake(t, fake)(http.MethodPost, "/start", url.Values{"cwd": {"/work/repo"}, "node": {"pi"}, "unsafe": {"1"}})
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "this machine") || len(fake.nodeStarts) != 0 {
-		t.Errorf("unsandboxed start on a node = %d %s, starts %+v", w.Code, w.Body, fake.nodeStarts)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "outside the sandbox") || len(fake.nodeStarts) != 0 {
+		t.Errorf("unsandboxed start Tau doesn't offer = %d %s, starts %+v", w.Code, w.Body, fake.nodeStarts)
 	}
 }
 

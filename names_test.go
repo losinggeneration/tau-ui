@@ -53,7 +53,7 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 	ops := []string{coord.OperationInstanceRename, coord.OperationSavedSessionLaunch, coord.OperationInstanceNodes, coord.OperationNodeStart}
 	n.mu.Lock()
 	if !n.noUnsafeStart {
-		ops = append(ops, coord.TypeStartUnsafeInstance)
+		ops = append(ops, coord.TypeStartUnsafeInstance, coord.OperationNodeUnsafe)
 	}
 	if n.nodes != nil || n.nodesErr != "" {
 		ops = append(ops, coord.TypeListNodes)

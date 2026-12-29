@@ -45,10 +45,6 @@ type nodeTrust struct {
 // asks the person, and their answer resends the start under the same
 // request ID so it can't start a second instance.
 func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd string) {
-	if r.PostForm.Get("unsafe") != "" {
-		result(w, "", errors.New("Run without sandbox only works on this machine."))
-		return
-	}
 	if r.PostForm.Get("trust") == "cancel" {
 		result(w, "Nothing was started.", nil)
 		return
@@ -59,6 +55,7 @@ func (a app) startOnNode(w http.ResponseWriter, r *http.Request, node, cwd strin
 		NoSync:    r.PostForm.Get("sync") == "no",
 		RequestID: r.PostForm.Get("request_id"),
 		Trust:     r.PostForm.Get("trust"),
+		Unsafe:    r.PostForm.Get("unsafe") != "",
 	}
 	var started client.NodeStarted
 	err := a.rpc(r, nodeStartTimeout, func(ctx context.Context, c *client.CoordinatedClient) (err error) {

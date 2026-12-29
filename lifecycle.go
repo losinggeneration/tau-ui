@@ -145,7 +145,7 @@ func startSavedSession(ctx context.Context, c *client.CoordinatedClient, target 
 	if target.Node == "" {
 		return c.StartNamedSavedSession(ctx, target.CWD, target.SessionID, target.Name, opts...)
 	}
-	start := client.NodeStart{Node: target.Node, Directory: target.CWD, SessionID: target.SessionID, Name: target.Name, RequestID: c.NewStartRequestID()}
+	start := client.NodeStart{Node: target.Node, Directory: target.CWD, SessionID: target.SessionID, Name: target.Name, RequestID: c.NewStartRequestID(), Unsafe: target.Unsafe}
 	started, err := c.StartOnNode(ctx, start)
 	if e, ok := errors.AsType[*coord.Error](err); ok && e.Code == coord.CodeTrustRequired {
 		start.Trust = coord.TrustNo
