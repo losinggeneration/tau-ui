@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,7 +101,13 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 		case coord.TypeListInstances, coord.TypeWatchInstances:
 			reply.Instances = append([]coord.Instance{n.inst}, n.others...)
 		case coord.TypeLocateSession:
-			reply.SessionID, reply.CWD = f.SessionID, n.projects[f.SessionID]
+			// As the coordinator does, a session this machine doesn't have is
+			// refused.
+			if dir, ok := n.projects[f.SessionID]; ok {
+				reply.SessionID, reply.CWD = f.SessionID, dir
+			} else {
+				reply.Error = &coord.Error{Code: coord.CodeUnavailable, Message: fmt.Sprintf("session %q not found", f.SessionID)}
+			}
 		case coord.TypeListSessions:
 			if !f.AllNodes || f.CWD != n.inst.CWD {
 				t.Errorf("list_sessions = %+v, want all_nodes for %s", f, n.inst.CWD)
@@ -143,24 +150,29 @@ func (n *nameCoordinator) serve(t *testing.T, link *coord.Link) {
 			}
 			n.launched = reply.Instance
 		case coord.TypeCommand:
+			// Arguments are read as text; some commands send numbers.
 			var cmd struct {
 				Type string
-				Args map[string]string
+				Args map[string]any
 			}
 			if err := json.Unmarshal(f.Command, &cmd); err != nil {
 				t.Error(err)
+			}
+			arg := func(name string) string {
+				text, _ := cmd.Args[name].(string)
+				return text
 			}
 			result := `{}`
 			refusal := ""
 			switch cmd.Type {
 			case "set_instance_name":
-				n.inst.Name = cmd.Args["name"]
+				n.inst.Name = arg("name")
 			case "get_state":
 				result = `{"session_id":"session"}`
 			case "resume_session":
-				n.resumes = append(n.resumes, cmd.Args["id"]+" "+cmd.Args["expected_session_id"])
+				n.resumes = append(n.resumes, arg("id")+" "+arg("expected_session_id"))
 				switch {
-				case cmd.Args["expected_session_id"] != n.inst.SessionID:
+				case arg("expected_session_id") != n.inst.SessionID:
 					refusal = `{"code":"session_changed","message":"the instance switched sessions; nothing was changed"}`
 				case n.otherProject:
 					refusal = `{"code":"other_project","message":"saved session belongs to another project"}`

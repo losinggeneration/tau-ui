@@ -180,25 +180,27 @@ func resumeWorker(ctx context.Context, c *client.CoordinatedClient, target coord
 // resumeSession opens the saved session ref and returns the worker that
 // shows it. A worker already running it is opened as it is. Otherwise
 // current switches to it, unless Tau says the session belongs to another
-// project; then it starts a worker of its own.
+// project; then it starts a worker of its own, on the Tau host in the
+// session's project. A worker on another node resumes from that machine's
+// saved sessions, which the Tau host can't locate, so ref is a canonical
+// ID from the History list and its refusal is final.
 func resumeSession(ctx context.Context, c *client.CoordinatedClient, current, ref, expected string) (string, error) {
-	args := map[string]string{"id": ref, "expected_session_id": expected}
-	if !c.CanLocateSession() {
-		return current, call(ctx, c, current, "resume_session", args, nil)
-	}
-	id, project, err := c.LocateSession(ctx, ref, "")
-	if err != nil {
-		return "", err
-	}
 	items, err := c.ListInstances(ctx)
 	if err != nil {
 		return "", err
 	}
+	id, project := ref, ""
+	at := slices.IndexFunc(items, func(inst coord.Instance) bool { return inst.ID == current })
+	if (at < 0 || items[at].Node == "") && c.CanLocateSession() {
+		if id, project, err = c.LocateSession(ctx, ref, ""); err != nil {
+			return "", err
+		}
+	}
 	if i := slices.IndexFunc(items, func(inst coord.Instance) bool { return inst.SessionID == id && inst.LinkState != coord.LinkExited }); i >= 0 {
 		return items[i].ID, nil
 	}
-	args["id"] = id
-	if err := call(ctx, c, current, "resume_session", args, nil); !hasTauCode(err, "other_project") {
+	args := map[string]string{"id": id, "expected_session_id": expected}
+	if err := call(ctx, c, current, "resume_session", args, nil); !hasTauCode(err, "other_project") || project == "" {
 		return current, err
 	}
 	inst, err := c.StartSavedSession(ctx, project, id)
