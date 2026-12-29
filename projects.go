@@ -223,6 +223,9 @@ type projectActivityGroup struct {
 type projectRow struct {
 	Project project
 	Counts  []projectStatusCount
+	// Machines is where the project's instances run, with more than one
+	// machine.
+	Machines []machineCount
 }
 
 type projectStatusCount struct {
@@ -440,7 +443,8 @@ func (a app) startPanel(ctx context.Context, p project) *startPanelView {
 // returns to the one before.
 func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	v := pageView{ID: q.Get("active")}
+	v := pageView{ID: q.Get("active"), MachineMenu: q.Get("menu") != ""}
+	picked := pickedMachines(w, r)
 	switch {
 	case q.Get("view") == "projects":
 		v.Projects = &projectsView{}
@@ -459,6 +463,11 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Header().Set("HX-Push-Url", "/")
 	}
+	// A filter change reloads the view in place, so the address stays,
+	// unless the view it asked for is gone.
+	if q.Has("filter") && (v.Project != nil || q.Get("project") == "") {
+		w.Header().Del("HX-Push-Url")
+	}
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, v.ID)
 		if err != nil {
@@ -467,15 +476,19 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 		if v.Project != nil {
 			cards = projectCards(cards, *v.Project)
 		}
-		v.Registry = registryOf(cards, v.ID)
-		if v.Projects == nil {
-			v.Nodes, v.NodesError = startNodes(ctx, c)
-		}
-		if v.Project != nil {
+		v.Nodes, v.NodesError = startNodes(ctx, c)
+		v.Machines = newMachineView(v.Nodes, picked, cards)
+		shown := v.Machines.filter(cards)
+		v.Registry = registryOf(shown, v.ID)
+		v.Registry.keepCurrent(cards)
+		switch {
+		case v.Project != nil:
 			v.Start.selectFor(v.Project.Path, v.Registry.Current.CWD)
-		}
-		if v.Projects != nil && v.Project == nil {
-			v.Projects.Groups, v.Projects.Other = a.projectActivity(cards)
+		case v.Projects != nil:
+			v.Projects.Groups, v.Projects.Other = a.projectActivity(shown)
+			v.Machines.projectMachines(v.Projects.Groups, shown, a)
+		default:
+			v.Registry.NeedsYou = a.needsYou(v.Registry, v.Machines)
 		}
 		return nil
 	})
@@ -490,13 +503,21 @@ func (a app) sidebar(w http.ResponseWriter, r *http.Request) {
 
 // projectsPage is the top of the Projects area: every project as a row.
 func (a app) projectsPage(w http.ResponseWriter, r *http.Request) {
+	if filterLink(w, r) {
+		return
+	}
 	v := pageView{Projects: &projectsView{}}
+	picked := pickedMachines(w, r)
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, "")
 		if err != nil {
 			return err
 		}
-		v.Projects.Groups, v.Projects.Other = a.projectActivity(cards)
+		v.Nodes, v.NodesError = startNodes(ctx, c)
+		v.Machines = newMachineView(v.Nodes, picked, cards)
+		shown := v.Machines.filter(cards)
+		v.Projects.Groups, v.Projects.Other = a.projectActivity(shown)
+		v.Machines.projectMachines(v.Projects.Groups, shown, a)
 		return nil
 	})
 	if err != nil {
@@ -508,14 +529,25 @@ func (a app) projectsPage(w http.ResponseWriter, r *http.Request) {
 // projectsList is the top-level Projects sidebar fragment.
 func (a app) projectsList(w http.ResponseWriter, r *http.Request) {
 	var v projectsView
+	picked := pickedMachines(w, r)
 	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, "")
 		if err != nil {
 			return err
 		}
-		v.Groups, v.Other = a.projectActivity(cards)
+		nodes, err := startNodes(ctx, c)
+		if err != nil && len(picked) > 0 {
+			return errKeepList
+		}
+		m := newMachineView(nodes, picked, cards)
+		shown := m.filter(cards)
+		v.Groups, v.Other = a.projectActivity(shown)
+		m.projectMachines(v.Groups, shown, a)
 		return nil
 	})
+	if keepList(w, err) {
+		return
+	}
 	if err != nil {
 		v.Error = err.Error()
 	}
@@ -525,19 +557,25 @@ func (a app) projectsList(w http.ResponseWriter, r *http.Request) {
 // showProject scopes the sidebar to one project. It works with no instances
 // running at all.
 func (a app) showProject(w http.ResponseWriter, r *http.Request) {
+	if filterLink(w, r) {
+		return
+	}
 	p, ok := a.projects.get(r.PathValue("id"))
 	if !ok {
 		http.Redirect(w, r, "/projects", http.StatusFound)
 		return
 	}
 	v := pageView{Projects: &projectsView{}, Project: &p, Start: a.startPanel(r.Context(), p)}
+	picked := pickedMachines(w, r)
 	err := a.rpc(r, 6*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
 		cards, err := a.loadCards(ctx, c, "")
 		if err != nil {
 			return err
 		}
-		v.Registry = registryOf(projectCards(cards, p), "")
+		cards = projectCards(cards, p)
 		v.Nodes, v.NodesError = startNodes(ctx, c)
+		v.Machines = newMachineView(v.Nodes, picked, cards)
+		v.Registry = registryOf(v.Machines.filter(cards), "")
 		return nil
 	})
 	if err != nil {
@@ -555,14 +593,25 @@ func (a app) projectList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v registry
+	active := r.URL.Query().Get("active")
+	picked := pickedMachines(w, r)
 	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
-		cards, err := a.loadCards(ctx, c, r.URL.Query().Get("active"))
+		cards, err := a.loadCards(ctx, c, active)
 		if err != nil {
 			return err
 		}
-		v = registryOf(projectCards(cards, p), r.URL.Query().Get("active"))
+		cards = projectCards(cards, p)
+		nodes, err := startNodes(ctx, c)
+		if err != nil && len(picked) > 0 {
+			return errKeepList
+		}
+		v = registryOf(newMachineView(nodes, picked, cards).filter(cards), active)
+		v.keepCurrent(cards)
 		return nil
 	})
+	if keepList(w, err) {
+		return
+	}
 	if err != nil {
 		v.Error = err.Error()
 	}

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="htmx-config" content='{"includeIndicatorCSS":false,"history":"reload","extensions":"sse","noSwap":[204,304,"40x","41x","5xx"],"morphIgnore":["data-htmx-powered","open","style"],"morphSkip":"[hx-morph-skip], .instance-card:has(.htmx-request)"}'>
-  <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{end}}Tau UI</title>
+  <title>{{if .ID}}{{.DisplayName}} · {{else if .Project}}{{.Project.Name}} · {{else if .MachinesPage}}Machines · {{end}}Tau UI</title>
   <link rel="manifest" href="/app.webmanifest" crossorigin="use-credentials">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/code.css">
@@ -12,10 +12,11 @@
   <script src="/hx-sse.min.js" defer></script>
   <script src="/ui.js" defer></script>
 </head>
-<body class="{{if .ID}}page-conversation{{else}}page-instances{{end}}">
+<body class="{{if or .ID .MachinesPage}}page-conversation{{else}}page-instances{{end}}">
   <header class="app-header">
     <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">τ</span><strong>Tau UI</strong></a>
     <button type="button" id="notify" class="quiet" title="Show a notification when an instance stops working" hidden>Notify me</button>
+    {{if .Nodes}}<a class="button quiet header-link" href="/machines"{{if .MachinesPage}} aria-current="page"{{end}}>Machines</a>{{end}}
   </header>
   <div class="layout">
     <aside class="sidebar" aria-label="Sidebar">
@@ -108,6 +109,7 @@
         <div class="image-viewer-stage"><img alt=""></div>
       </dialog>
     </main>
+    {{else if .MachinesPage}}{{template "machines-page" .}}
     {{else}}
     <main class="workspace"><div class="empty-state">
       <p class="eyebrow">Tau workspace</p><h2>Your conversations</h2>
@@ -190,6 +192,7 @@
 {{define "instances"}}
 {{if and .Live .Current.ID}}<title>{{.Current.DisplayName}} · Tau UI</title><h1 id="workspace-name" hx-swap-oob="outerMorph">{{.Current.DisplayName}}</h1>{{end}}
 {{if .Error}}<p class="notice error" role="status">{{.Error}}</p>{{else}}
+  {{with .NeedsYou}}{{template "needs-you" .}}{{end}}
   {{if .NoneRunning}}<div class="instance-lane"><p class="hint">No running instances. Start one in a project directory.</p></div>{{end}}
   {{range .Groups}}
   {{if .Collapsible}}
@@ -221,6 +224,7 @@
     </nav>
     {{if .Project}}<a class="sidebar-project" href="/projects/{{.Project.ID}}" title="{{.Project.Path}}">{{.Project.Name}}</a>{{end}}
   </div>
+  {{if .Machines}}{{template "machine-filter" .}}{{end}}
   <div id="lifecycle-notice" class="notice" role="status"></div>
   <div id="instance-list" class="instance-list" hx-get="{{if .Project}}/projects/{{.Project.ID}}/list?active={{.ID}}{{else if .Projects}}/projects/list{{else}}/instances?active={{.ID}}{{end}}" hx-trigger="every 30s, instanceListRefresh from:document" hx-swap="innerMorph" hx-config="timeout:10s">
     {{if and .Projects (not .Project)}}{{template "projects" .Projects}}{{else}}{{template "instances" .Registry}}{{end}}
@@ -322,12 +326,12 @@
 {{define "start-node"}}{{with .NodesError}}<p class="notice error">{{.}}</p>{{end}}{{if .Nodes}}
 <label for="start-node">Run on</label>
 <div class="node-picker">
-  <input type="hidden" name="node" value="">
-  {{range .Nodes}}{{if .Local}}<button type="button" id="start-node" class="node-picker-button" aria-haspopup="listbox" aria-expanded="false">{{nodeOption .}}</button>{{end}}{{end}}
+  <input type="hidden" name="node" value="{{.StartPick}}">
+  {{range .Nodes}}{{if $.StartPicked .}}<button type="button" id="start-node" class="node-picker-button" aria-haspopup="listbox" aria-expanded="false">{{nodeOption .}}</button>{{end}}{{end}}
   <div class="node-picker-menu" hidden>
     <input type="search" class="node-picker-search" placeholder="Search machines" aria-label="Search machines" aria-controls="start-node-list" autocomplete="off" autocapitalize="off" spellcheck="false">
     <ul id="start-node-list" role="listbox" aria-label="Machines">
-      {{range $i, $n := .Nodes}}<li id="start-node-{{$i}}" role="option" data-value="{{if not $n.Local}}{{$n.Name}}{{end}}" tabindex="-1"{{if $n.Local}} aria-selected="true"{{end}}>{{nodeOption $n}}</li>
+      {{range $i, $n := .Nodes}}<li id="start-node-{{$i}}" role="option" data-value="{{if not $n.Local}}{{$n.Name}}{{end}}" tabindex="-1"{{if $.StartPicked $n}} aria-selected="true"{{end}}>{{nodeOption $n}}</li>
       {{end}}
     </ul>
     <p class="node-picker-empty" hidden>No machines match.</p>
@@ -349,6 +353,67 @@
   <button type="submit" name="trust" value="no">Start without project resources</button>
   <button type="submit" name="trust" value="cancel" class="quiet">Don't start</button>
 </div>
+{{end}}
+
+{{define "machine-filter"}}
+<details class="machine-filter"{{if .MachineMenu}} open{{end}}>
+  <summary{{if .Machines.Picked}} class="filtered"{{end}}><span class="machine-filter-label">Machines:</span> {{.Machines.Summary}}</summary>
+  <div class="machine-filter-menu" role="group" aria-label="Show instances on" hx-target:inherited="#sidebar-view" hx-swap:inherited="outerHTML">
+    <div class="machine-option">
+      <button type="button" class="machine-pick" aria-pressed="{{not .Machines.Picked}}" hx-get="{{.SidebarURL}}&amp;filter=1&amp;menu=1"><span class="machine-check" aria-hidden="true"></span><span class="machine-name">All machines</span><span class="instance-count">{{.Machines.Total}}</span></button>
+    </div>
+    {{range .Machines.Nodes}}
+    <div class="machine-option">
+      <button type="button" class="machine-pick" aria-pressed="{{.Picked}}" hx-get="{{$.SidebarURL}}&amp;{{.Toggle}}&amp;menu=1"><span class="machine-check" aria-hidden="true"></span><span class="machine-dot" data-reachable="{{.Online}}" aria-hidden="true"></span><span class="machine-name">{{.Name}}<small>{{if .Online}}{{if .Local}}this machine{{else}}{{.OS}}/{{.Arch}}{{end}}{{else}}{{nodeState .Node}}{{end}}</small></span>{{template "status-counts" .Counts}}<span class="instance-count">{{.Count}}</span></button>
+      <button type="button" class="quiet machine-only" aria-label="Show only {{.Name}}" hx-get="{{$.SidebarURL}}&amp;{{.Only}}">Only</button>
+    </div>
+    {{end}}
+  </div>
+</details>
+{{end}}
+
+{{define "status-counts"}}{{if .}}<span class="project-statuses">{{range .}}<span class="project-status" data-status="{{.Key}}" title="{{.Description}}">{{template "activity-icon" .Key}}<span aria-hidden="true">{{.Count}}</span><span class="sr-only">{{.Description}}</span></span>{{end}}</span>{{end}}{{end}}
+
+{{define "needs-you"}}
+<section class="needs-you" aria-labelledby="needs-you-title">
+  <h2 id="needs-you-title">Needs you <span class="instance-count">{{len .}}</span></h2>
+  {{range .}}<a href="/worker/{{.ID}}"{{if .Active}} aria-current="page"{{end}}>
+    <span class="needs-you-top"><span class="needs-you-name">{{.DisplayName}}</span><span class="badge" data-state="{{.Badge}}" title="{{.Label}}"><span class="badge-label">{{.Label}}</span></span></span>
+    <span class="needs-you-where">{{.ProjectName}}{{with .Machine}} · {{.}}{{end}}</span>
+  </a>{{end}}
+</section>
+{{end}}
+
+{{define "machines-page"}}
+<main class="workspace machines-page">
+  <header class="workspace-header">
+    <a class="back button quiet" href="/">Instances</a>
+    <div class="workspace-title"><p class="eyebrow">Admin</p><h1>Machines</h1></div>
+  </header>
+  <div class="machines-body">
+    {{with .Registry.Error}}<p class="notice error" role="status">{{.}}</p>{{end}}
+    {{with .NodesError}}<p class="notice error" role="status">{{.}}</p>{{end}}
+    {{range .MachineRows}}
+    <article class="machine-card{{if not .Online}} down{{end}}" aria-label="{{.Name}}">
+      <header>
+        <h2><span class="machine-dot" data-reachable="{{.Online}}" aria-hidden="true"></span>{{.Name}}{{if .Local}} <small>this machine</small>{{end}}</h2>
+        {{template "status-counts" .Counts}}<span class="machine-running">{{.Running}} running</span>
+      </header>
+      <dl class="machine-facts">
+        <dt>Status</dt><dd{{if not .Online}} class="error"{{end}}>{{.State}}</dd>
+        {{with .Platform}}<dt>Platform</dt><dd>{{.}}</dd>{{end}}
+        <dt>Sandbox</dt><dd>{{if .Sandbox}}yes{{else}}<span class="error">no</span>{{end}}</dd>
+        <dt>Git</dt><dd>{{if .Git}}yes{{else}}no{{end}}</dd>
+        {{with .Version}}<dt>Tau</dt><dd>{{.}}</dd>{{end}}
+        {{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}
+        {{with .LastSeen}}<dt>Last contact</dt><dd>{{.}}</dd>{{end}}
+        <dt>Running</dt><dd>{{range $i, $p := .Projects}}{{if $i}}, {{end}}{{$p.Name}} ({{$p.Count}}){{else}}nothing{{end}}</dd>
+      </dl>
+      {{if not .Picked}}<p class="machine-actions"><a class="button quiet" href="{{.OnlyURL}}">Show only {{.Name}}</a></p>{{end}}
+    </article>
+    {{else}}{{if not .NodesError}}<p class="hint">Tau UI sees only this machine.</p>{{end}}{{end}}
+  </div>
+</main>
 {{end}}
 
 {{define "start-advanced"}}
@@ -385,7 +450,7 @@
 
 {{define "project-row"}}
 <a class="option project-row" id="project-{{.Project.ID}}" href="/projects/{{.Project.ID}}" hx-get="/sidebar?project={{.Project.ID}}" hx-target="#sidebar-view" hx-swap="outerHTML" title="{{.Project.Path}}">
-  <span class="row-title">{{.Project.Name}}</span>
+  <span class="row-title">{{.Project.Name}}{{with .Machines}}<span class="row-hint project-machines">{{range .}}<span class="instance-node"><span class="machine-dot" data-reachable="{{.Online}}" aria-hidden="true"></span>{{.Name}} {{.Count}}</span>{{end}}</span>{{end}}</span>
   {{if .Counts}}<span class="project-statuses">
     {{range .Counts}}<span class="project-status" data-status="{{.Key}}" title="{{.Description}}">
       {{template "activity-icon" .Key}}<span aria-hidden="true">{{.Count}}</span><span class="sr-only">{{.Description}}</span>

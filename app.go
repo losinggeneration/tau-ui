@@ -126,6 +126,8 @@ type registry struct {
 	Current instance
 	// Live marks a poll, which also updates the open conversation's heading.
 	Live bool
+	// NeedsYou leads the Instances view.
+	NeedsYou []needsYou
 }
 
 // NoneRunning reports whether only exited workers, or none at all, are listed.
@@ -179,14 +181,6 @@ func groupInstances(items []instance) []instanceGroup {
 	return slices.DeleteFunc(groups[:], func(g instanceGroup) bool { return len(g.Items) == 0 })
 }
 
-func (a app) loadRegistry(ctx context.Context, c *client.CoordinatedClient, active string) (registry, error) {
-	cards, err := a.loadCards(ctx, c, active)
-	if err != nil {
-		return registry{}, err
-	}
-	return registryOf(cards, active), nil
-}
-
 // loadCards fetches every instance and turns it into a sidebar card, most
 // recently active first.
 func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active string) ([]instance, error) {
@@ -213,19 +207,40 @@ func (a app) loadCards(ctx context.Context, c *client.CoordinatedClient, active 
 // open conversation's card.
 func registryOf(cards []instance, active string) registry {
 	v := registry{Groups: groupInstances(cards)}
+	v.keepCurrent(cards)
+	return v
+}
+
+// keepCurrent takes the open conversation's card from cards, so the heading
+// keeps it when the machine filter hides it from the list.
+func (v *registry) keepCurrent(cards []instance) {
 	if at := slices.IndexFunc(cards, func(i instance) bool { return i.Active }); at >= 0 {
 		v.Current = cards[at]
 	}
-	return v
 }
 
 func (a app) instances(w http.ResponseWriter, r *http.Request) {
 	active := r.URL.Query().Get("active")
+	picked := pickedMachines(w, r)
 	var v registry
-	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) (err error) {
-		v, err = a.loadRegistry(ctx, c, active)
-		return err
+	err := a.rpc(r, 4*time.Second, func(ctx context.Context, c *client.CoordinatedClient) error {
+		cards, err := a.loadCards(ctx, c, active)
+		if err != nil {
+			return err
+		}
+		nodes, err := startNodes(ctx, c)
+		if err != nil && len(picked) > 0 {
+			return errKeepList
+		}
+		m := newMachineView(nodes, picked, cards)
+		v = registryOf(m.filter(cards), active)
+		v.keepCurrent(cards)
+		v.NeedsYou = a.needsYou(v, m)
+		return nil
 	})
+	if keepList(w, err) {
+		return
+	}
 	if err != nil {
 		v.Error = err.Error()
 	}
@@ -252,6 +267,13 @@ type pageView struct {
 	NodesError error
 	// Suggest lets an idle, empty message box ask for a next-prompt guess.
 	Suggest bool
+	// Machines is the sidebar's machine filter, nil with one machine.
+	// MachineMenu keeps its menu open after a pick.
+	Machines    *machineView
+	MachineMenu bool
+	// MachinesPage shows MachineRows in the main pane.
+	MachinesPage bool
+	MachineRows  []machineRow
 }
 
 // DisplayName names the open conversation.
@@ -260,7 +282,11 @@ func (v pageView) DisplayName() string {
 }
 
 func (a app) page(w http.ResponseWriter, r *http.Request) {
+	if filterLink(w, r) {
+		return
+	}
 	v := pageView{ID: r.PathValue("id"), Suggest: a.suggestions != nil}
+	picked := pickedMachines(w, r)
 	if pid := r.URL.Query().Get("project"); pid != "" {
 		if p, ok := a.projects.get(pid); ok {
 			v.Project = &p
@@ -275,8 +301,13 @@ func (a app) page(w http.ResponseWriter, r *http.Request) {
 		if v.Project != nil {
 			cards = projectCards(cards, *v.Project)
 		}
-		v.Registry = registryOf(cards, v.ID)
 		v.Nodes, v.NodesError = startNodes(ctx, c)
+		v.Machines = newMachineView(v.Nodes, picked, cards)
+		v.Registry = registryOf(v.Machines.filter(cards), v.ID)
+		v.Registry.keepCurrent(cards)
+		if v.Project == nil {
+			v.Registry.NeedsYou = a.needsYou(v.Registry, v.Machines)
+		}
 		if v.ID == "" {
 			return nil
 		}

@@ -18,6 +18,23 @@ import (
 // function that sends that UI one request.
 func serveFake(t *testing.T, fake *nameCoordinator) func(method, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
+	h := fakeHandler(t, fake)
+	return func(method, path string, form url.Values) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
+		r.SetBasicAuth("tau", "test-password")
+		if method == http.MethodPost {
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("HX-Request", "true")
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+}
+
+// fakeHandler is a Tau UI with fake as its coordinator.
+func fakeHandler(t *testing.T, fake *nameCoordinator) http.Handler {
+	t.Helper()
 	// t.TempDir can exceed the Unix socket path limit.
 	dir, err := os.MkdirTemp("", "tau-ui-node-")
 	if err != nil {
@@ -40,18 +57,7 @@ func serveFake(t *testing.T, fake *nameCoordinator) func(method, path string, fo
 		}
 	}()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	h := newApp(t.Context(), socket, "test-password", dir, nil)
-	return func(method, path string, form url.Values) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
-		r.SetBasicAuth("tau", "test-password")
-		if method == http.MethodPost {
-			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			r.Header.Set("HX-Request", "true")
-		}
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		return w
-	}
+	return newApp(t.Context(), socket, "test-password", dir, nil)
 }
 
 var testNodes = []coord.Node{

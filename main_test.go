@@ -470,14 +470,30 @@ func TestHTTPToCoordinator(t *testing.T) {
 		t.Error("card actions should only block other actions on the same card and keep each other's errors")
 	}
 	inbox := request(http.MethodGet, "/instances?active=ready-new", true, "", nil).Body.String()
+	// Needs you leads with its own links to the attention and input cards.
+	needs, groups, ok := strings.Cut(inbox, `</section>`)
+	if !ok || !strings.Contains(needs, `class="needs-you"`) {
+		t.Fatalf("inbox should lead with Needs you: %s", inbox)
+	}
 	previousIndex := -1
+	for _, marker := range []string{`href="/worker/limited"`, `href="/worker/ready-new" aria-current="page"`, `href="/worker/ready-old"`, `href="/worker/worker"`} {
+		if index := strings.Index(needs, marker); index <= previousIndex {
+			t.Fatalf("Needs you missing or out of order at %q: %s", marker, needs)
+		} else {
+			previousIndex = index
+		}
+	}
+	if strings.Contains(needs, `href="/worker/busy"`) {
+		t.Fatal("Needs you shouldn't list a working instance")
+	}
+	previousIndex = -1
 	for _, marker := range []string{
 		`data-instance-group="attention"`, `href="/worker/limited"`,
 		`data-instance-group="input"`, `href="/worker/ready-new"`, `href="/worker/ready-old"`, `href="/worker/worker"`,
 		`<details class="instance-group" id="group-working" data-instance-group="working" open>`, `href="/worker/busy"`,
 		`<details class="instance-group" id="group-done" data-instance-group="done">`, `Exited project`,
 	} {
-		if index := strings.Index(inbox, marker); index <= previousIndex {
+		if index := strings.Index(groups, marker); index <= previousIndex {
 			t.Fatalf("inbox missing or out of order at %q: %s", marker, inbox)
 		} else {
 			previousIndex = index

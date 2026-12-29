@@ -1470,3 +1470,16 @@ document.body.addEventListener("change", event => {
     openWorktreeDialog();
   }
 });
+
+// The machine filter's menu closes on a click outside it or on Escape.
+document.addEventListener("click", event => {
+  const filter = document.querySelector?.("details.machine-filter[open]");
+  if (filter && !filter.contains(event.target)) filter.open = false;
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const filter = document.querySelector?.("details.machine-filter[open]");
+  if (!filter) return;
+  filter.open = false;
+  filter.querySelector("summary").focus();
+});

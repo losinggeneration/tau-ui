@@ -33,6 +33,7 @@ var pages = template.Must(template.New("ui.html").Funcs(controlFuncs).Funcs(temp
 	},
 	"markdown":       renderMarkdown,
 	"nodeOption":     nodeOption,
+	"nodeState":      nodeState,
 	"machineName":    machineName,
 	"nodeLabel":      nodeLabel,
 	"attachmentCode": renderAttachmentCode,
@@ -303,6 +304,7 @@ func newApp(ctx context.Context, socket, password, projectRoot string, caCert []
 	mux.HandleFunc("POST /project-dirs", a.createProjectDir)
 	mux.HandleFunc("POST /start", a.start)
 	mux.HandleFunc("GET /projects", a.projectsPage)
+	mux.HandleFunc("GET /machines", a.machinesPage)
 	mux.HandleFunc("GET /sidebar", a.sidebar)
 	mux.HandleFunc("GET /projects/list", a.projectsList)
 	mux.HandleFunc("GET /projects/{id}", a.showProject)
